@@ -1,0 +1,102 @@
+DARWIN ARCHIPELAGO - OPTIMIZACION, CORRECCIONES Y HINTS
+
+NUEVO: HINTS DE LA SALA EN EL HILO (bot.py + hint_parser.py)
+- Cada hint hecho en la sala (desde cualquier cliente o con /hint) se publica en el hilo:
+  "💡 Hint · <item> de <receptor> esta en <ubicacion>, en el mundo de @duenio (slot) · prioridad".
+  Se etiqueta a quien TIENE el item en su mundo (el que debe revisarlo). No se etiqueta si el hint es de su
+  propio mundo. Si el slot no esta enlazado a un usuario de Discord, se muestra su nombre sin ping.
+- Se ignoran las lineas "(found)" (solo son la actualizacion de un hint ya resuelto) y los repetidos dentro de
+  10 min. Maximo 12 por lectura del log (el resto se resume). Interruptor: ANNOUNCE_ROOM_HINTS en bot.py.
+
+- DIAGNOSTICO DE YAML INVALIDO (generation.py): cuando Generate.py rechaza un valor de opcion
+  ('Could not find option "X" for "Opcion", known options are ...') el aviso ahora indica el YAML, la opcion,
+  el valor puesto y los valores validos, en vez de solo "revisa el YAML".
+
+CORRECCIONES
+- SALA CAMBIA DE CODIGO/PUERTO (bot.py + archipelago_webhost.py): Darwin guardaba host:puerto una sola vez al
+  crear la sala. Cuando archipelago.gg detiene la sala por inactividad y la vuelve a arrancar, recibe OTRO puerto
+  y el bot seguia mostrando el viejo. Ahora el monitor de la sala relee la pagina publica cada 45 s; si la
+  direccion cambio, la guarda, AVISA en el hilo ("La sala cambio de direccion... antes X") y actualiza el panel.
+  Tambien rellena la direccion si estaba vacia al crear la sala. /seed room y los hints usan la direccion nueva.
+  La validacion ahora exige puerto numerico (evita guardar "host:None" mientras la sala arranca).
+
+Archivos modificados: bot.py, generation.py, storage.py, config.py, ingest.py, archipelago_webhost.py
+Archivo NUEVO: hint_parser.py
+(Sustituye/agrega estos archivos en tu carpeta; no toca Archipelago/, data/, .env ni .venv.)
+
+CORRECCIONES
+- bot.py: doble clic en "Generar Archipelago" (o /seed generate repetido) ya NO sobrescribe el panel de la
+  generacion en curso ni reactiva el boton; ahora responde "Ya hay una generacion en curso".
+- bot.py: el boton Generar capturaba mal los errores de permisos (StateError) y dejaba "la interaccion fallo".
+- bot.py: /seed close tambien cancela la tarea del catalogo de hints.
+- bot.py: imports sin uso eliminados (datetime, timezone, DEFAULT_ROOM_SETTINGS).
+- ingest.py: la descarga import-url tenia un limite total de 120 s; un APWorld grande (hasta 512 MB) fallaba
+  en conexiones normales. Ahora 30 min en total (sigue cortando descargas colgadas a los 60 s sin datos).
+- config.py: un valor invalido en .env (por ejemplo MAX_PLAYERS=abc o DISCORD_GUILD_ID mal copiado) daba un
+  traceback criptico; ahora indica la variable y el valor. Tambien valida minimos (>= 1).
+- storage.py: los archivos se escriben de forma atomica (.part + reemplazo); un corte ya no deja YAML/APWorld truncados.
+
+OPTIMIZACIONES (el bot dejaba de responder mientras hacia esto)
+- Lectura/validacion de YAML, inspeccion + sha256 de APWorlds, lectura de import-local, escritura en disco y
+  copia del workspace de generacion (rmtree + copias de APWorlds) ahora corren en hilos y no bloquean el
+  gateway de Discord (menos desconexiones/"la aplicacion no responde" con APWorlds grandes).
+- import-local comprueba el tamano ANTES de leer el archivo completo a memoria.
+- storage.py: cache de state.json validada por mtime/tamano (antes se releia y normalizaba el JSON completo
+  en cada consulta de embed/autocompletado). Las copias devueltas son independientes; save() invalida la cache.
+- storage.py: la comprobacion de duplicados ya no lee un APWorld existente entero si el tamano difiere.
+- generation.py: el log de Generate.py se guarda acotado (inicio 256 KB + ultimos 8 MB) en vez de acumular
+  cientos de MB en RAM; los marcadores de etapa se buscan en bytes sin decodificar 256 KB por cada lectura.
+- Autocompletado de import-local en hilo (Discord exige responder en 3 s).
+
+NO CAMBIADO (a proposito)
+- GENERATION_TIMEOUT_SECONDS: el codigo usa max(valor, 3600) como limite duro; es deliberado (ver comentario).
+- Logica de generacion/diagnostico de Archipelago: intacta.
+
+
+=====================================================================
+NUEVO: PANEL DE ESTADO + COMPARTIR EL BOT CON AMIGOS
+=====================================================================
+Archivos nuevos: status_panel.py, crear_paquete_amigos.py, crear_paquete_amigos.bat
+Modificados: bot.py, config.py, .env.example (nueva variable OPERATOR_NAME)
+
+Panel de estado (requiere ARCHIPELAGO_LOBBY_CHANNEL_ID en .env)
+- Un mensaje en el canal del lobby: "🟢 Darwin está ENCENDIDO · Lo tiene encendido <nombre> · Última señal hace X"
+  o "🔴 Darwin está APAGADO · Se apagó hace X". Se actualiza cada 60 s.
+- Al cerrar con Ctrl+C, cerrando la ventana, cerrando sesion o apagando Windows pasa a 🔴 automaticamente.
+- Si el PC se apaga de golpe, el panel sigue en 🟢 pero la "ultima señal" se queda congelada (hace 2 horas...).
+- Un bot apagado no puede escribir: los comandos seguiran diciendo "La aplicacion no ha respondido"; el panel es
+  el aviso visible.
+- Proteccion de doble instancia: si otra copia esta viva (señal < 150 s) esta no arranca y lo explica.
+  Para forzar: variable de entorno DARWIN_FORCE_START=1.
+- Un PC nuevo reutiliza el panel de estado y el boton "Crear Archipelago" que ya estan en el canal
+  (antes publicaba un boton duplicado).
+
+Pasar el bot a amigos
+- crear_paquete_amigos.bat           -> ZIP sin .env/token, sin .venv, sin ROMs, sin datos.
+- crear_paquete_amigos.bat --incluir-datos -> ademas data/ (sesiones, YAMLs, APWorlds), sin ROMs ni runtime.
+- El ZIP trae LEEME_AMIGOS.txt con los pasos. El token se pasa POR PRIVADO, nunca dentro del ZIP.
+
+
+=====================================================================
+PANEL "CREAR ARCHIPELAGO" QUITADO + VIGIA DE APAGADO AUTOMATICO
+=====================================================================
+- El panel con el boton "Crear Archipelago" del lobby ya NO se publica (usa /archipelago create).
+  Al arrancar, Darwin borra el panel viejo si existe (solo mensajes suyos). Para volver a tenerlo:
+  LOBBY_CREATE_PANEL=true en .env.
+- vigia/ (carpeta nueva, para subir a un repo PRIVADO de GitHub o ejecutar en un equipo siempre encendido):
+  si el panel de estado dice 🟢 pero no hay señal desde hace >150 s, lo cambia a 🔴 por su cuenta.
+  Ver vigia/LEEME_VIGIA.txt. Un bot caido no puede editar su propio mensaje, por eso hace falta este vigia externo.
+
+
+=====================================================================
+DARWIN PANEL: APP DE ESCRITORIO CON BOTONES ENCENDER / APAGAR
+=====================================================================
+Archivos nuevos: darwin_panel.py, bot_runner.py, Darwin_Panel.bat  (modificados: bot.py, status_panel.py)
+- Doble clic en Darwin_Panel.bat -> ventana con indicador grande (APAGADO rojo / ENCENDIENDO naranja / ENCENDIDO verde),
+  botones ENCENDER y APAGAR y el registro del bot adentro. No se ve ninguna consola.
+- APAGAR: la app crea data/stop.request; el bot lo detecta (cada 2 s), se cierra con calma y marca 🔴 en el lobby.
+  Si no responde en 12 s, se mata el bot y TODOS sus procesos hijos (generacion incluida).
+- Cerrar la ventana con el bot encendido: pregunta, lo apaga y avisa "apagado".
+- Aunque el bot muera a la fuerza, la app marca 🔴 el panel, pero solo si el panel sigue siendo de esta copia
+  (no pisa el de otra persona). Si otra copia ya estaba encendida, muestra un aviso y no toca nada.
+- start.bat sigue funcionando igual. Requiere el Python 3.12 normal de Windows (trae tkinter).

@@ -1,0 +1,18 @@
+VIGIA DE DARWIN (apagado automatico del panel)
+==============================================
+Si el bot se cae sin avisar (corte de luz, el PC se congela...), el panel del lobby se quedaria en 🟢.
+El vigia corre FUERA de tu PC y, si pasan mas de ~2,5 minutos sin señal, lo cambia a 🔴 el solo.
+
+Opcion A - GitHub Actions (gratis, sin dejar nada encendido)
+1. Crea un repositorio PRIVADO en GitHub y sube el contenido de esta carpeta (vigia.py, status_panel.py y .github/).
+2. En el repo: Settings > Secrets and variables > Actions > New repository secret. Crea dos:
+     DISCORD_TOKEN                  = el token del bot
+     ARCHIPELAGO_LOBBY_CHANNEL_ID   = el ID del canal del lobby
+3. Pestaña Actions > "Vigia de Darwin" > Run workflow para probarlo. Despues corre solo cada ~5 minutos.
+   Limites: GitHub no ejecuta mas seguido que cada 5 min y a veces se atrasa; el cambio a 🔴 puede tardar
+   entre 5 y 15 minutos. Si el repo queda 60 dias sin actividad, GitHub pausa las tareas programadas.
+
+Opcion B - Cualquier equipo siempre encendido (Raspberry, VPS, un PC viejo)
+   Define las dos variables y ejecuta  python vigia.py  cada 1-2 minutos (cron / Programador de tareas).
+
+Seguridad: el token queda guardado como secreto del repo. Usa un repo privado y no lo publiques nunca.

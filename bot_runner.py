@@ -1,0 +1,153 @@
+"""Control del proceso del bot para la app de escritorio (sin tkinter, para poder probarlo)."""
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import threading
+from pathlib import Path
+
+CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
+READY_MARKER = "Darwin listo"
+STOP_FILE_NAME = "stop.request"  # la app lo crea; bot.py lo detecta y se apaga con calma
+
+
+class RunnerError(RuntimeError):
+    pass
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Lee un .env simple (CLAVE=valor, # comentarios, comillas opcionales)."""
+    values: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+class BotRunner:
+    def __init__(self, project_dir: Path, data_dir: Path | None = None):
+        self.project_dir = Path(project_dir)
+        self.data_dir = Path(data_dir) if data_dir else self.project_dir / "data"
+        self.proc: subprocess.Popen | None = None
+        self.state = "off"  # off | starting | on | stopping
+        self.exit_code: int | None = None
+        self._lines: queue.Queue[str] = queue.Queue()
+
+    # --- rutas ---
+    def python_path(self) -> Path:
+        sub = Path("Scripts") / "python.exe" if os.name == "nt" else Path("bin") / "python"
+        return self.project_dir / ".venv" / sub
+
+    def check_ready(self) -> None:
+        if not self.python_path().exists():
+            raise RunnerError("No existe .venv. Ejecuta setup.bat primero.")
+        if not (self.project_dir / ".env").exists():
+            raise RunnerError("No existe .env. Copia .env.example a .env y configura DISCORD_TOKEN.")
+        if not (self.project_dir / "bot.py").exists():
+            raise RunnerError("No encuentro bot.py en esta carpeta.")
+
+    # --- ciclo de vida ---
+    def start(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        self.check_ready()
+        self.stop_file.unlink(missing_ok=True)  # una petición vieja no debe apagar la copia nueva
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        kwargs: dict = {}
+        if os.name == "nt":
+            # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        self.proc = subprocess.Popen(
+            [str(self.python_path()), "-u", "bot.py"],
+            cwd=str(self.project_dir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **kwargs,
+        )
+        self.exit_code = None
+        self.state = "starting"
+        threading.Thread(target=self._pump, args=(self.proc,), daemon=True).start()
+
+    def _pump(self, proc: subprocess.Popen) -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            self._lines.put(line.rstrip("\r\n"))
+
+    def tick(self) -> list[str]:
+        """Llamar a menudo desde la interfaz: devuelve líneas nuevas y actualiza el estado."""
+        lines: list[str] = []
+        while True:
+            try:
+                lines.append(self._lines.get_nowait())
+            except queue.Empty:
+                break
+        if self.state == "starting" and any(READY_MARKER in ln for ln in lines):
+            self.state = "on"
+        if self.proc is not None and self.proc.poll() is not None and self._lines.empty():
+            self.exit_code = self.proc.returncode
+            self.proc = None
+            self.state = "off"
+        return lines
+
+    @property
+    def stop_file(self) -> Path:
+        return self.data_dir / STOP_FILE_NAME
+
+    def stop(self, grace_seconds: float = 12.0) -> bool:
+        """Pide al bot que se apague solo (así cierra bien y avisa "apagado"); si no responde, lo mata."""
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            self.state = "off"
+            return True
+        self.state = "stopping"
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            self.stop_file.write_text("stop", encoding="utf-8")
+            proc.wait(timeout=grace_seconds)
+        except subprocess.TimeoutExpired:
+            self._kill_tree(proc)
+        except OSError:
+            self._kill_tree(proc)
+        finally:
+            self.stop_file.unlink(missing_ok=True)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            return False
+        self.exit_code = proc.returncode
+        return True
+
+    @staticmethod
+    def _kill_tree(proc: subprocess.Popen) -> None:
+        """Mata el bot Y sus procesos hijos (la generación corre en un subproceso aparte)."""
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        if proc.poll() is None:
+            proc.kill()
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None

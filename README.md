@@ -1,0 +1,109 @@
+# Darwin Archipelago REMAKE
+
+Reconstrucción limpia del bot de Discord para organizar, generar y alojar partidas de Archipelago.
+
+Esta versión no parte de los parches históricos del bot. La capa de entrada/generación fue rehecha alrededor del flujo nativo de **Archipelago 0.6.8** incluido en `Archipelago/`. La carpeta incluida es el runtime completo usado por el generador, con sus archivos `data/`, parches binarios y recursos; Darwin no sustituye esa carpeta por el ZIP de código fuente de GitHub.
+
+## Principio de generación
+
+Darwin no implementa un generador alternativo y no corrige lógica de los worlds:
+
+1. Cada YAML cargado se conserva en bytes y se coloca en un directorio `Players` aislado de la sesión.
+2. Cada `.apworld` se conserva en bytes. Darwin solo inspecciona el ZIP por seguridad y obtiene metadatos cuando existen.
+3. En el proceso hijo, los APWorld se exponen a Archipelago mediante su carpeta de usuario `worlds`.
+4. Si un APWorld de la sesión reemplaza un juego incluido en core, Darwin oculta únicamente ese world builtin **en el proceso aislado de esa generación**. No edita el core ni el APWorld.
+5. La generación ejecuta el `Generate.py` real de Archipelago 0.6.8.
+6. Si un YAML/APWorld es incompatible o tiene lógica defectuosa, Archipelago falla y Darwin muestra el archivo/slot/world a revisar. No se aplican parches automáticos de reglas, fillers, locations ni items.
+
+## APWorlds
+
+La importación está diseñada para archivos comunitarios/release reales:
+
+- adjunto `.apworld` o `.zip` en el hilo;
+- `/apworld add`;
+- `/apworld import-url` para archivo directo, GitHub `blob`, repositorio o Release;
+- `/apworld import-local` desde `data/imports/`, incluyendo subcarpetas;
+- si un Release ZIP contiene exactamente un `.apworld` ya construido, se extrae ese APWorld;
+- no se compila un repositorio fuente de GitHub para convertirlo en APWorld;
+- no se reempaqueta ni se renombra el contenido interno;
+- si el asset externo tiene un nombre como `game-v2.apworld` pero su paquete interno válido es `game/`, Darwin lo presenta temporalmente a Archipelago como `game.apworld` sin modificar sus bytes;
+- paquetes legacy que Archipelago 0.6.8 todavía puede aceptar no son rechazados por una regla inventada de Darwin.
+
+Límites por defecto: 32 MB para adjunto directo de Discord y 512 MB para `import-url`/`import-local`. Son configurables en `.env`.
+
+## YAMLs
+
+- adjuntar `.yaml`/`.yml` en el hilo;
+- `/seed add`;
+- `/seed import-url` (también convierte URLs `github.com/.../blob/...` a raw);
+- `/seed import-local` desde `data/imports/`;
+- hasta 99 slots por defecto;
+- Darwin hace una lectura ligera para mostrar nombre/juego y asociar el slot al usuario, pero `Generate.py` de Archipelago sigue siendo la autoridad final sobre las opciones.
+
+## Funciones del bot
+
+- creación de evento desde Discord con selector UTC, día, hora, duración y cupos;
+- rechazo de fechas/horas pasadas según el UTC elegido;
+- botón **Participar** que registra y añade al hilo;
+- panel de preparación agrupado **por persona**, mostrando sus YAMLs, APWorlds y qué archivo falta; los juegos core se reconocen como YAML-only;
+- generación local con barra de progreso;
+- subida a `archipelago.gg` y creación de sala oficial;
+- muestra servidor, enlace de sala y tracker oficial;
+- botón **Configurar sala** con `hint_cost`, `location_check_points`, `release_mode`, `collect_mode`, `remaining_mode` y el interruptor del **Chiste sorpresa** dentro del mismo menú;
+- `/hint` privado mediante un Text Client **temporal de un solo uso**;
+- `/release` temporal; el organizador puede liberar cualquier slot y el participante solo los suyos;
+- monitor de logs oficiales para Goal/Release;
+- Goal: `🎯 ... ha realizado goal a ...`;
+- Release: `🏖️ ... ha hecho un Sandy ...`;
+- chiste sorpresa opcional, programado entre 5 y 30 minutos cuando el tiempo del evento lo permite;
+- el ganador recibe un `LocationChecks` real, y Darwin informa ubicación, item y receptor solo después de confirmación del servidor;
+- borrar el mensaje original de un YAML/APWorld elimina el archivo enlazado de la sesión mientras Darwin está conectado; antes de generar se reconcilian también borrados hechos mientras estuvo desconectado;
+- importación y procesos auxiliares en UTF-8 para Windows;
+- sin Observer, sin slot técnico, sin tracker personalizado y sin Text Client persistente;
+- no hay botón de consola; `/console` queda disponible solo para el organizador.
+
+## Instalación limpia en Windows
+
+1. Instala **Python 3.12 de 64 bits**.
+2. Extrae este ZIP en una carpeta nueva. No mezcles archivos de una versión antigua.
+3. Ejecuta `setup.bat`.
+4. Abre `.env` y configura, como mínimo:
+
+```env
+DISCORD_TOKEN=tu_token_real
+DISCORD_GUILD_ID=id_de_tu_servidor
+```
+
+5. En Discord Developer Portal activa **Intención de contenido de mensajes**.
+6. Ejecuta `start.bat`.
+
+`setup.bat` primero verifica que la copia incluida de Archipelago 0.6.8 tenga los recursos runtime que necesitan sus worlds. Después crea `.venv`, instala las dependencias del bot y ejecuta `Archipelago/ModuleUpdate.py`. Si faltara un recurso, setup se detiene en vez de intentar generar con una instalación incompleta.
+
+## Permisos de Discord recomendados
+
+- Ver canales
+- Enviar mensajes
+- Enviar mensajes en hilos
+- Crear hilos públicos
+- Gestionar hilos
+- Leer historial de mensajes
+- Adjuntar archivos
+- Insertar enlaces
+- Gestionar mensajes
+- Usar comandos de aplicaciones
+
+No necesita permiso de Administrador.
+
+## Uso de archivos grandes
+
+Copia un `.apworld`, `.zip`, `.yaml` o `.yml` a:
+
+```text
+data/imports/
+```
+
+Puede estar dentro de subcarpetas. Después usa `/apworld import-local` o `/seed import-local` y selecciónalo con autocompletado.
+
+## Estado y caché
+
+Cada sesión guarda su estado únicamente bajo `data/sessions/<guild-thread>/`. El paquete distribuido no incluye `data/`, `.env` ni `.venv`, así que una extracción nueva comienza limpia.
