@@ -204,6 +204,8 @@ def release_panel(*, token: str, channel_id: int | None, state_path: Path, opera
         msg = _http_json("GET", path, token, timeout=timeout)
         embeds = msg.get("embeds") or []
         footer = ((embeds[0].get("footer") or {}).get("text") if embeds else "") or ""
+        if footer == f"{_FOOTER_PREFIX}-" and embeds and "APAGADO" in (embeds[0].get("title") or ""):
+            return "el panel ya estaba marcado como apagado"
         if footer != f"{_FOOTER_PREFIX}{instance}":
             return "el panel ya no era de esta copia"
         _http_json("PATCH", path, token, {"embeds": [offline_embed(operator, time.time())]}, timeout=timeout)

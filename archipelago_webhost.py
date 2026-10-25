@@ -62,7 +62,7 @@ class ArchipelagoWebHost:
         if not self._cookie_path.exists():
             return {}
         try:
-            payload = json.loads(self._cookie_path.read_text(encoding="utf-8"))
+            payload = json.loads(self._cookie_path.read_text(encoding="utf-8-sig"))
             cookies = payload.get("cookies", {})
             if not isinstance(cookies, dict):
                 return {}
@@ -603,8 +603,11 @@ class ArchipelagoWebHost:
                         # The server-command input exists only for the room owner.
                         if 'name="cmd"' not in html and "name='cmd'" not in html:
                             raise WebHostError(
-                                "La sesión guardada ya no tiene permisos de propietario sobre esta sala. "
-                                "Crea una sala nueva con `/seed host` desde este bot."
+                                "No pude confirmar los permisos de propietario de esta sala. "
+                                "Apaga el bot, comprueba que DATA_DIR apunta a los datos originales "
+                                "y restaura el archivo `.archipelago-webhost-session.json` de la "
+                                "instalación que creó la sala. Después vuelve a encenderlo. "
+                                "No crees otra sala para recuperar esta partida."
                             )
 
                     async with session.post(

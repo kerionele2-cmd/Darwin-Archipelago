@@ -24,7 +24,7 @@ except ImportError:  # Python sin Tcl/Tk
         print("Falta tkinter.")
     sys.exit(1)
 
-from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError, read_env
+from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError
 from status_panel import release_panel
 
 ROOT = Path(__file__).resolve().parent
@@ -39,8 +39,8 @@ STATES = {
 
 class App:
     def __init__(self) -> None:
-        self.env = read_env(ROOT / ".env")
-        self.runner = BotRunner(ROOT, self._data_dir())
+        self.runner = BotRunner(ROOT)
+        self.env = self.runner.environment
         self.stopping = False
         self.root = tk.Tk()
         self.root.title("Darwin Panel")
@@ -71,10 +71,6 @@ class App:
         self.root.after(300, self.tick)
 
     # ---- utilidades ----
-    def _data_dir(self) -> Path:
-        data_dir = Path(self.env.get("DATA_DIR") or "./data")
-        return data_dir if data_dir.is_absolute() else ROOT / data_dir
-
     def _info_text(self) -> str:
         operator = self.env.get("OPERATOR_NAME") or "este PC"
         lobby = "panel de estado activo" if self.env.get("ARCHIPELAGO_LOBBY_CHANNEL_ID") else \
@@ -101,10 +97,9 @@ class App:
     # ---- acciones ----
     def turn_on(self) -> None:
         try:
-            self.env = read_env(ROOT / ".env")
-            self.runner.data_dir = self._data_dir()
-            self.info.configure(text=self._info_text())
             self.runner.start()
+            self.env = self.runner.environment
+            self.info.configure(text=self._info_text())
             self.write("— Encendiendo Darwin —")
         except RunnerError as exc:
             messagebox.showerror("Darwin Panel", str(exc))
@@ -119,14 +114,14 @@ class App:
         threading.Thread(target=self._stop_worker, daemon=True).start()
 
     def _stop_worker(self) -> None:
-        self.runner.stop()
-        result = self._announce_off()
-        self.root.after(0, lambda: self._after_stop(result))
+        stopped = self.runner.stop()
+        result = self._announce_off() if stopped else "el proceso sigue activo"
+        self.root.after(0, lambda: self._after_stop(result, stopped))
 
     def _announce_off(self) -> str:
         """Garantiza el aviso 🔴 aunque el bot haya muerto sin avisar (no pisa el panel de otra copia)."""
         channel = self.env.get("ARCHIPELAGO_LOBBY_CHANNEL_ID", "")
-        data_dir = self._data_dir()
+        data_dir = self.runner.data_dir
         return release_panel(
             token=self.env.get("DISCORD_TOKEN", ""),
             channel_id=int(channel) if channel.isdigit() else None,
@@ -134,9 +129,12 @@ class App:
             operator=self.env.get("OPERATOR_NAME") or "este PC",
         )
 
-    def _after_stop(self, result: str) -> None:
+    def _after_stop(self, result: str, stopped: bool = True) -> None:
         self.stopping = False
-        self.write(f"— Darwin apagado ({result}) —")
+        if stopped:
+            self.write(f"— Darwin apagado ({result}) —")
+        else:
+            self.write(f"— No pude apagar Darwin: {result}. Puedes volver a intentarlo. —")
         self.render()
 
     def tick(self) -> None:
@@ -160,7 +158,10 @@ class App:
                 return
             self.badge.configure(text="APAGANDO…", bg="#d68910")
             self.root.update()
-            self.runner.stop()
+            if not self.runner.stop():
+                messagebox.showerror("Darwin Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
+                self.render()
+                return
             self._announce_off()
         self.root.destroy()
 

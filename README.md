@@ -126,3 +126,15 @@ Las pruebas de esta función se ejecutan desde la carpeta principal con:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## Recuperar la administración de una sala anterior
+
+Las partidas conservan su sala al actualizar Darwin. Para que `/release`, `/console` y el monitor puedan administrarla, necesitan la sesión de propietario de Archipelago que creó esa sala. El token de Discord no sustituye ese permiso.
+
+Si aparece un error de propietario, apaga Darwin y comprueba que `DATA_DIR` apunta a la carpeta de datos original. Conserva un respaldo antes de sustituir archivos. Esa carpeta debe contener `.archipelago-webhost-session.json`, además de `sessions/`. Si ya copiaste `data` completa, reinicia el bot: ese archivo se carga al arrancar.
+
+Si el problema continúa, busca el archivo original en la instalación que creó esa sala. Si el navegador propietario todavía puede abrir su consola en Archipelago, puedes administrar la partida desde allí; la página `/session` del WebHost permite guardar o recuperar su identidad. Ese código, enlace y archivo son credenciales privadas: no los publiques ni los pegues en el chat.
+
+Para comprobar qué carpeta se está usando y en qué salas se conserva el permiso, ejecuta `Diagnosticar_salas.bat` desde la carpeta del programa. El diagnóstico muestra la ruta activa, si existe un archivo válido de propietario y si las salas ofrecen la consola con ese permiso. No muestra tokens, cookies ni enlaces secretos; no envía comandos, no libera objetos ni crea salas. Un error de red se informa como permiso no confirmado.
+
+No uses `/seed host` para recuperar permisos de una partida existente: crea otra sala y no transfiere el progreso de la anterior. Sin una credencial original válida no es posible recuperar sus permisos únicamente a partir del enlace de la sala o los archivos de la partida.

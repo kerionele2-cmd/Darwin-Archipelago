@@ -7,6 +7,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from dotenv.main import DotEnv
+
 CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
 READY_MARKER = "Darwin listo"
 STOP_FILE_NAME = "stop.request"  # la app lo crea; bot.py lo detecta y se apaga con calma
@@ -17,28 +19,33 @@ class RunnerError(RuntimeError):
 
 
 def read_env(path: Path) -> dict[str, str]:
-    """Lee un .env simple (CLAVE=valor, # comentarios, comillas opcionales)."""
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return values
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        values[key.strip()] = value
-    return values
+    """Read .env with the same parser/interpolation precedence as bot.py."""
+    if os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in {"1", "true", "t", "yes", "y"}:
+        return {}
+    return {key: value for key, value in DotEnv(
+        dotenv_path=path, override=False, encoding="utf-8",
+    ).dict().items() if value is not None}
+
+
+def runtime_environment(project_dir: Path) -> dict[str, str]:
+    """Existing process variables win, as with load_dotenv(override=False)."""
+    return {**read_env(project_dir / ".env"), **os.environ}
+
+
+def resolve_data_dir(project_dir: Path, values: dict[str, str]) -> Path:
+    path = Path(values.get("DATA_DIR", "./data"))
+    return (path if path.is_absolute() else project_dir / path).resolve()
 
 
 class BotRunner:
     def __init__(self, project_dir: Path, data_dir: Path | None = None):
-        self.project_dir = Path(project_dir)
-        self.data_dir = Path(data_dir) if data_dir else self.project_dir / "data"
+        self.project_dir = Path(project_dir).resolve()
+        self._explicit_data_dir = (
+            resolve_data_dir(self.project_dir, {"DATA_DIR": str(data_dir)})
+            if data_dir is not None else None
+        )
+        self.environment = runtime_environment(self.project_dir)
+        self.data_dir = self._explicit_data_dir or resolve_data_dir(self.project_dir, self.environment)
         self.proc: subprocess.Popen | None = None
         self.state = "off"  # off | starting | on | stopping
         self.exit_code: int | None = None
@@ -62,8 +69,11 @@ class BotRunner:
         if self.proc is not None and self.proc.poll() is None:
             return
         self.check_ready()
+        self.environment = runtime_environment(self.project_dir)
+        self.data_dir = self._explicit_data_dir or resolve_data_dir(self.project_dir, self.environment)
         self.stop_file.unlink(missing_ok=True)  # una petición vieja no debe apagar la copia nueva
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        env = dict(self.environment, DATA_DIR=str(self.data_dir),
+                   PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         kwargs: dict = {}
         if os.name == "nt":
             # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
@@ -120,17 +130,26 @@ class BotRunner:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             self.stop_file.write_text("stop", encoding="utf-8")
             proc.wait(timeout=grace_seconds)
-        except subprocess.TimeoutExpired:
-            self._kill_tree(proc)
-        except OSError:
-            self._kill_tree(proc)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                self._kill_tree(proc)
+            except OSError:
+                pass
         finally:
-            self.stop_file.unlink(missing_ok=True)
+            try:
+                self.stop_file.unlink(missing_ok=True)
+            except OSError:
+                pass
         try:
             proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, OSError):
+            self.state = "on"
+            return False
+        if proc.poll() is None:
+            self.state = "on"
             return False
         self.exit_code = proc.returncode
+        self.state = "off"
         return True
 
     @staticmethod
