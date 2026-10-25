@@ -31,8 +31,8 @@ class HostedRoom:
 class ArchipelagoWebHost:
     """Small client for Archipelago WebHost's normal upload/create-room flow.
 
-    This intentionally uses the same public HTML routes as the website instead of
-    depending on a private JSON API. The routes used by Archipelago 0.6.8 are:
+    Uploads use the same HTML routes as the website; completion checks use the
+    official public tracker JSON API. The upload routes in Archipelago 0.6.8 are:
       POST /uploads -> /seed/<id>
       GET  /new_room/<seed> -> /room/<id>
     """
@@ -51,6 +51,7 @@ class ArchipelagoWebHost:
         self._cookie_path = self.config.data_dir / ".archipelago-webhost-session.json"
         self._lock = asyncio.Lock()
         self._last_upload_started = 0.0
+        self._retired_keys: set[str] = set()
         # aiohttp 3.14+ requires CookieJar to be created while an asyncio loop
         # is running. bot.py constructs this client at import time, so defer the
         # actual CookieJar creation until the first async WebHost operation.
@@ -107,7 +108,17 @@ class ArchipelagoWebHost:
     def _room_log_offset_path(self, key: str) -> Path:
         return self.config.data_dir / "sessions" / key / "room-log-offset.json"
 
+    def retire_session(self, key: str) -> None:
+        """Prevent in-flight operations from recreating a deleted local session."""
+        self._retired_keys.add(key)
+
+    def _require_active_session(self, key: str) -> None:
+        if key in self._retired_keys:
+            raise WebHostError("La sesión ya fue eliminada.")
+
     def load_room_log_offset(self, key: str) -> int | None:
+        if key in self._retired_keys:
+            return None
         path = self._room_log_offset_path(key)
         if not path.exists():
             return None
@@ -119,6 +130,7 @@ class ArchipelagoWebHost:
             return None
 
     def save_room_log_offset(self, key: str, offset: int) -> None:
+        self._require_active_session(key)
         path = self._room_log_offset_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -126,6 +138,7 @@ class ArchipelagoWebHost:
         tmp.replace(path)
 
     def save_room(self, key: str, room: HostedRoom) -> None:
+        self._require_active_session(key)
         path = self._room_metadata_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(asdict(room), indent=2), encoding="utf-8")
@@ -143,6 +156,8 @@ class ArchipelagoWebHost:
                 pass
 
     def load_room(self, key: str) -> HostedRoom | None:
+        if key in self._retired_keys:
+            return None
         path = self._room_metadata_path(key)
         if not path.exists():
             return None
@@ -230,7 +245,7 @@ class ArchipelagoWebHost:
         try:
             async with aiohttp.ClientSession(cookie_jar=jar, timeout=timeout, headers=headers) as session:
                 for attempt in range(max(1, attempts)):
-                    async with session.get(room.room_url + "?update") as response:
+                    async with session.get(room.room_url + "?update", allow_redirects=False) as response:
                         last_status = response.status
                         html = await response.text(errors="replace")
                         if response.status == 200:
@@ -249,6 +264,99 @@ class ArchipelagoWebHost:
             "La sala fue creada, pero Archipelago todavía no publicó el enlace del tracker "
             f"(último HTTP {last_status or 'sin respuesta'})."
         )
+
+    def _same_origin_token(self, url: str, route: str) -> str | None:
+        """Accept only a canonical token URL belonging to this configured host."""
+        try:
+            base, candidate = URL(self.base_url), URL(url)
+            if (candidate.origin() != base.origin() or candidate.user is not None
+                    or candidate.password is not None or candidate.query_string or candidate.fragment):
+                return None
+            match = re.fullmatch(re.escape(base.path) + route + r"/([A-Za-z0-9_-]+)", candidate.path)
+            return match.group(1) if match else None
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _tracker_reports_complete(static: object, progress: object) -> bool:
+        """Require complete, unambiguous check counts for every real player slot."""
+        if not isinstance(static, dict) or not isinstance(progress, dict):
+            return False
+        totals = static.get("player_locations_total")
+        checks = progress.get("player_checks_done")
+        if not isinstance(totals, list) or not totals or not isinstance(checks, list):
+            return False
+        expected: dict[tuple[int, int], tuple[int, set[int] | None]] = {}
+        observed: dict[tuple[int, int], set[int]] = {}
+        for row in totals:
+            if not isinstance(row, dict):
+                return False
+            team, player, total = row.get("team"), row.get("player"), row.get("total_locations")
+            if (type(team) is not int or team < 0 or type(player) is not int or player <= 0
+                    or type(total) is not int or total < 0 or (team, player) in expected):
+                return False
+            location_ids = row.get("locations")
+            known: set[int] | None = None
+            if "locations" in row:
+                if (not isinstance(location_ids, list) or any(type(x) is not int for x in location_ids)
+                        or len(set(location_ids)) != total or len(location_ids) != total):
+                    return False
+                known = set(location_ids)
+            expected[team, player] = total, known
+        for row in checks:
+            if not isinstance(row, dict):
+                return False
+            team, player, locations = row.get("team"), row.get("player"), row.get("locations")
+            if (type(team) is not int or team < 0 or type(player) is not int or player <= 0
+                    or (team, player) in observed or not isinstance(locations, list)
+                    or any(type(x) is not int for x in locations)):
+                return False
+            checked = set(locations)
+            if len(checked) != len(locations):
+                return False
+            observed[team, player] = checked
+        if expected.keys() != observed.keys() or sum(total for total, _ in expected.values()) <= 0:
+            return False
+        return all(
+            len(observed[key]) == total and (known is None or observed[key] == known)
+            for key, (total, known) in expected.items()
+        )
+
+    async def is_room_complete(self, key: str) -> bool:
+        """Return true only when the official tracker confirms every check is done.
+
+        Missing trackers, malformed data and transient failures are unknown rather
+        than complete. Log counts, goal statuses and item totals are not evidence
+        for destructive cleanup. A delayed tracker save can postpone cleanup.
+        """
+        room = self.load_room(key)
+        if room is None or self._same_origin_token(room.room_url, "room") is None:
+            return False
+        try:
+            tracker_url = await self.get_tracker_url(key, attempts=1, delay=0)
+            token = self._same_origin_token(tracker_url, "tracker")
+            if token is None:
+                return False
+            timeout = aiohttp.ClientTimeout(total=self.config.archipelago_webhost_timeout_seconds)
+            headers = {"User-Agent": "ArchipelagoDiscordSeedBot/8.0"}
+            # These endpoints are public. Ownership credentials are unnecessary.
+            async with aiohttp.ClientSession(
+                cookie_jar=aiohttp.DummyCookieJar(), timeout=timeout, headers=headers,
+            ) as session:
+                payloads = []
+                for route in ("static_tracker", "tracker"):
+                    url = urljoin(self.base_url, f"api/{route}/{token}")
+                    async with session.get(url, allow_redirects=False) as response:
+                        if response.status != 200:
+                            return False
+                        payloads.append(await response.json())
+            current = self.load_room(key)
+            if (current is None or current.room_url != room.room_url or current.seed_url != room.seed_url
+                    or current.created_at != room.created_at):
+                return False
+            return self._tracker_reports_complete(*payloads)
+        except (asyncio.TimeoutError, aiohttp.ClientError, WebHostError, ValueError, TypeError):
+            return False
 
     async def read_room_log(self, key: str, offset: int = 0) -> tuple[bytes, int]:
         """Read newly appended bytes from the owner-only WebHost room log.

@@ -107,3 +107,22 @@ Puede estar dentro de subcarpetas. Después usa `/apworld import-local` o `/seed
 ## Estado y caché
 
 Cada sesión guarda su estado únicamente bajo `data/sessions/<guild-thread>/`. El paquete distribuido no incluye `data/`, `.env` ni `.venv`, así que una extracción nueva comienza limpia.
+
+## Limpieza automática de sesiones
+
+Mientras Darwin esté conectado, revisa las sesiones al arrancar y después cada minuto. Elimina los archivos locales de una sesión en estos casos:
+
+- Discord confirma que su hilo fue eliminado. También escucha el evento de borrado de hilos. Un hilo archivado, ausente de la caché, inaccesible por permisos o un error de red no bastan para borrarla.
+- El tracker oficial confirma el **100% de los checks de todos los jugadores y equipos**. Hacer goal, un release aislado o un contador de mensajes del registro no bastan. La actualización del tracker puede retrasar la limpieza.
+
+La limpieza detiene las tareas de esa sesión y borra su carpeta completa: YAMLs, APWorlds, copias de trabajo, resultados y estado. **Este borrado local es permanente.** No borra el hilo de Discord, la sala alojada en `archipelago.gg`, las importaciones compartidas de `data/imports/` ni la configuración global. Tras limpiar una partida completada, Darwin deja de administrar esa sesión, aunque sus enlaces y mensajes anteriores permanezcan en Discord.
+
+Si el tracker no responde o sus datos están incompletos, conserva la sesión y vuelve a comprobarla más tarde. Si un archivo bloqueado impide terminar el borrado, guarda un pequeño marcador en `data/.session-cleanup/` para reintentarlo incluso después de reiniciar. Si configuraste `DATA_DIR` para usar los datos de la instalación anterior, la limpieza se aplica a esa misma carpeta.
+
+Para actualizar una instalación, apaga Darwin, sustituye el código conservando tu `.env`, `data/` y entorno virtual, y vuelve a encenderlo. No ejecutes las dos copias a la vez.
+
+Las pruebas de esta función se ejecutan desde la carpeta principal con:
+
+```bash
+python -m unittest discover -s tests -v
+```

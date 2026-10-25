@@ -83,7 +83,6 @@ _CATEGORY_META = {
 }
 _GOAL_RE = re.compile(r"Notice \(all\): (?P<name>.+?) \(Team #\d+\) has completed their goal\.", re.I)
 _RELEASE_RE = re.compile(r"Notice \(all\): (?P<name>.+?) \(Team #\d+\) has released all remaining items from their world\.", re.I)
-_ITEM_SENT_RE = re.compile(r"\(Team #\d+\)\s+.+?\s+sent\s+.+?\s+to\s+.+?\s+\(.+\)", re.I)
 _ROOM_MODE_ALIASES = {
     "disabled": "disabled", "desactivado": "disabled", "off": "disabled",
     "enabled": "enabled", "activado": "enabled", "on": "enabled",
@@ -96,6 +95,8 @@ room_monitor_tasks: dict[str, asyncio.Task] = {}
 hint_catalog_tasks: dict[str, asyncio.Task] = {}
 pending_release_actors: dict[tuple[str, str], tuple[int, float]] = {}
 recent_goals: dict[tuple[str, str], float] = {}
+_cleaning_sessions: set[str] = set()
+_pending_session_cleanup: dict[str, str] = {}
 _ready_once = False
 
 
@@ -107,6 +108,8 @@ def require_thread(interaction: discord.Interaction) -> tuple[discord.Thread, st
     if not isinstance(interaction.channel, discord.Thread):
         raise StateError("Usa este comando dentro del hilo de una partida de Archipelago.")
     key = store.key(interaction.guild_id, interaction.channel.id)
+    if key in _cleaning_sessions:
+        raise StateError("La sesión se está limpiando.")
     if not store.exists(key):
         raise StateError("Este hilo no está registrado como partida de Darwin Archipelago.")
     return interaction.channel, key
@@ -397,7 +400,7 @@ def progress_embed(key: str, percent: int, label: str) -> discord.Embed:
     )
 
 
-async def fetch_thread_for_key(key: str) -> discord.Thread | None:
+async def fetch_thread_for_key(key: str, *, confirm_exists: bool = False) -> discord.Thread | None:
     try:
         guild_id_s, thread_id_s = key.split("-", 1)
         guild_id, thread_id = int(guild_id_s), int(thread_id_s)
@@ -407,14 +410,20 @@ async def fetch_thread_for_key(key: str) -> discord.Thread | None:
     if guild is None:
         return None
     thread = guild.get_thread(thread_id)
-    if isinstance(thread, discord.Thread):
+    if isinstance(thread, discord.Thread) and not confirm_exists:
         return thread
     cached = bot.get_channel(thread_id)
-    if isinstance(cached, discord.Thread):
+    if isinstance(cached, discord.Thread) and not confirm_exists:
         return cached
     try:
         fetched = await guild.fetch_channel(thread_id)
-    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+    except discord.NotFound as exc:
+        # A missing cache entry, archived thread, missing guild, Forbidden or
+        # temporary HTTP failure is not evidence that a thread was deleted.
+        if exc.code == 10003:  # Discord: Unknown Channel
+            await delete_local_session(key, reason="hilo eliminado")
+        return None
+    except (discord.Forbidden, discord.HTTPException):
         return None
     return fetched if isinstance(fetched, discord.Thread) else None
 
@@ -1916,66 +1925,159 @@ def _logged_slot(key:str,value:str)->str:
     return v
 
 
-def _count_sent_item_lines(text: str) -> int:
-    return sum(1 for line in text.splitlines() if _ITEM_SENT_RE.search(line))
+def _cleanup_marker_path(key: str) -> Path:
+    if not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None:
+        raise StateError("La clave de la sesión no es válida para limpiarla.")
+    return store.config.data_dir / ".session-cleanup" / f"{key}.json"
 
 
-async def _announce_completion_if_ready(thread: discord.Thread, key: str) -> None:
-    state = store.completion_state(key)
-    try:
-        total = int(state.get("total_locations", 0) or 0)
-    except (TypeError, ValueError):
-        total = 0
-    if total <= 0:
-        total = _seed_total_locations(key) or 0
-        if total > 0:
-            state = store.set_completion_state(key, total_locations=total)
-    try:
-        sent = int(state.get("sent_count", 0) or 0)
-    except (TypeError, ValueError):
-        sent = 0
-    if total <= 0 or sent < total or bool(state.get("announced")):
+def _remember_session_cleanup(key: str, reason: str) -> None:
+    marker = _cleanup_marker_path(key)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"key": key, "reason": reason}), encoding="utf-8")
+    temporary.replace(marker)
+    _pending_session_cleanup[key] = reason
+
+
+def _load_pending_session_cleanup() -> None:
+    directory = store.config.data_dir / ".session-cleanup"
+    if not directory.is_dir():
         return
+    for marker in directory.glob("*.json"):
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            key, reason = data["key"], data["reason"]
+            if (marker != _cleanup_marker_path(key) or not isinstance(reason, str)
+                    or not reason):
+                continue
+            _pending_session_cleanup[key] = reason
+        except (OSError, ValueError, TypeError, KeyError, StateError):
+            log.warning("No pude leer un marcador de limpieza: %s", marker.name)
 
-    event = store.event(key) or {}
-    participants = list(dict.fromkeys(int(x) for x in event.get("participants", []) if int(x) > 0))
-    mentions = [f"<@{uid}>" for uid in participants]
-    prefix = "🏁 **¡Archipelago finalizado!** Se ha enviado el **100% de los items** de la multiworld.\n"
-    chunks: list[str] = []
-    current = prefix
-    for mention in mentions:
-        add = (" " if current else "") + mention
-        if len(current) + len(add) > 1900:
-            chunks.append(current)
-            current = mention
+
+async def delete_local_session(
+    key: str, *, reason: str, expected_room_url: str | None = None,
+    completed_thread: discord.Thread | None = None,
+) -> bool:
+    """Stop session work before releasing its local files; never close its hosted room."""
+    if key in _cleaning_sessions:
+        return False
+    _cleaning_sessions.add(key)
+    try:
+        # A new generation/room must not be deleted because the previous room
+        # reached 100% while a tracker request or completion notice was in flight.
+        if expected_room_url is not None:
+            room = webhost.load_room(key)
+            if room is None or room.room_url != expected_room_url:
+                return False
+            if engine.is_generating(key):
+                return False
+        await engine.cancel(key)
+        for _ in range(100):
+            if not engine.is_generating(key):
+                break
+            await asyncio.sleep(0.1)
         else:
-            current += add
-    if current:
-        chunks.append(current)
-    try:
-        for chunk in chunks or [prefix.rstrip()]:
-            await thread.send(
-                chunk,
-                allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            log.warning("Limpieza aplazada: la generación de %s aún se está deteniendo", key)
+            return False
+        if expected_room_url is not None:
+            room = webhost.load_room(key)
+            if room is None or room.room_url != expected_room_url:
+                return False
+        # Persist before removing any files: Windows may lock a file after
+        # state.json was already removed. A restart must still retry that job.
+        _remember_session_cleanup(key, reason)
+        store.retire_session(key)
+        webhost.retire_session(key)
+        tasks = []
+        current = asyncio.current_task()
+        for mapping in (room_monitor_tasks, hint_catalog_tasks):
+            task = mapping.pop(key, None)
+            if task is not None and task is not current:
+                task.cancel()
+                tasks.append(task)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if completed_thread is not None and not store.completion_state(key).get("announced"):
+            try:
+                await completed_thread.send(
+                    "🏁 **¡Archipelago al 100%!** Todos los jugadores han completado "
+                    "sus checks. 🧹 Limpiando los archivos locales de esta sesión; "
+                    "la sala y este hilo se conservan.",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                log.warning("No pude anunciar la limpieza de %s", key)
+        deleted = await store.delete_session(key)
+        _cleanup_marker_path(key).unlink(missing_ok=True)
+        _pending_session_cleanup.pop(key, None)
+        _recent_hints.pop(key, None)
+        for mapping in (pending_release_actors, recent_goals):
+            for entry in [entry for entry in mapping if entry[0] == key]:
+                mapping.pop(entry, None)
+        if deleted:
+            log.info("Sesión local eliminada (%s): %s", reason, key)
+        return deleted
+    finally:
+        _cleaning_sessions.discard(key)
+
+
+SESSION_CLEANUP_SECONDS = 60.0
+SESSION_COMPLETION_TIMEOUT_SECONDS = 15.0
+
+
+async def cleanup_sessions_once() -> None:
+    """Require an authoritative deleted thread or complete official tracker."""
+    _load_pending_session_cleanup()
+    keys = set(store.list_keys()) | set(_pending_session_cleanup)
+    for key in sorted(keys):
+        try:
+            if key in _pending_session_cleanup:
+                await delete_local_session(key, reason=_pending_session_cleanup[key])
+                continue
+            thread = await fetch_thread_for_key(key, confirm_exists=True)
+            if thread is None or not store.exists(key) or engine.is_generating(key):
+                continue
+            room = webhost.load_room(key)
+            if room is None:
+                continue
+            complete = await asyncio.wait_for(
+                webhost.is_room_complete(key), timeout=SESSION_COMPLETION_TIMEOUT_SECONDS,
             )
-        store.set_completion_state(key, announced=True, announced_at=int(time.time()), sent_count=max(sent, total))
-    except discord.HTTPException:
-        log.exception("No pude anunciar finalización de %s", key)
+            if not complete:
+                continue
+            current_room = webhost.load_room(key)
+            if current_room is None or current_room.room_url != room.room_url:
+                continue
+            await delete_local_session(
+                key, reason="partida al 100%", expected_room_url=room.room_url,
+                completed_thread=thread,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Disk errors, unavailable Discord/trackers and malformed metadata
+            # are retried later; they are never interpreted as completion.
+            log.exception("No pude comprobar/limpiar la sesión %s", key)
 
 
-async def _record_room_item_progress(thread: discord.Thread, key: str, text: str, *, reset: bool) -> None:
-    observed = _count_sent_item_lines(text)
-    state = store.completion_state(key)
+async def session_maintenance() -> None:
     try:
-        previous = int(state.get("sent_count", 0) or 0)
-    except (TypeError, ValueError):
-        previous = 0
-    total = _seed_total_locations(key)
-    updates: dict[str, Any] = {"sent_count": observed if reset else previous + observed}
-    if total:
-        updates["total_locations"] = total
-    store.set_completion_state(key, **updates)
-    await _announce_completion_if_ready(thread, key)
+        _load_pending_session_cleanup()
+        await restore_active_sessions()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("No pude restaurar todas las sesiones; se reintentará el mantenimiento")
+    while not bot.is_closed():
+        try:
+            await cleanup_sessions_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("No pude completar el barrido de sesiones")
+        await asyncio.sleep(SESSION_CLEANUP_SECONDS)
 
 
 async def handle_room_log_line(thread:discord.Thread,key:str,line:str):
@@ -2112,7 +2214,6 @@ async def room_monitor(thread:discord.Thread,key:str):
                 if last>=0:
                     complete=body[:last+1];text=complete.decode("utf-8",errors="replace")
                     reset_progress = offset is None or (offset>0 and base==0)
-                    await _record_room_item_progress(thread,key,text,reset=reset_progress)
                     if not reset_progress:
                         hint_lines=[]
                         for line in text.splitlines():
@@ -2123,7 +2224,6 @@ async def room_monitor(thread:discord.Thread,key:str):
                         if hint_lines:
                             await announce_room_hints(thread,key,hint_lines)
                     webhost.save_room_log_offset(key,base+len(complete))
-            await _announce_completion_if_ready(thread,key)
             failures=0
         except asyncio.CancelledError:raise
         except Exception as exc:
@@ -2155,7 +2255,7 @@ async def process_message_attachments(
     if message.author.bot or not isinstance(message.channel, discord.Thread):
         return 0
     key = store.key(message.guild.id if message.guild else None, message.channel.id)
-    if not store.exists(key):
+    if key in _cleaning_sessions or not store.exists(key):
         return 0
 
     entries: list[tuple[Any, bool]] = []
@@ -2270,6 +2370,16 @@ async def on_message(message:discord.Message):
 
 
 @bot.event
+async def on_raw_thread_delete(payload: discord.RawThreadDeleteEvent):
+    key = store.key(payload.guild_id, payload.thread_id)
+    if store.exists(key):
+        try:
+            await delete_local_session(key, reason="hilo eliminado")
+        except Exception:
+            log.exception("No pude limpiar el hilo eliminado %s", key)
+
+
+@bot.event
 async def on_raw_message_delete(payload:discord.RawMessageDeleteEvent):
     # Darwin keeps its own local copy of accepted inputs. Deleting the Discord
     # message (including the source of a forwarded snapshot) must not delete files
@@ -2335,6 +2445,8 @@ async def restore_active_sessions():
     await bot.wait_until_ready()
     for key in store.list_keys():
         try:
+            if key in _pending_session_cleanup:
+                continue
             data = store.load(key)
             if data.get("closed"):
                 continue
@@ -2504,7 +2616,7 @@ async def on_ready():
         if not await claim_status_panel():
             await bot.close(); return
         log.info("Darwin listo (panel de estado %s).","activo" if status_panel.armed else "desactivado")
-        asyncio.create_task(restore_active_sessions())
+        asyncio.create_task(session_maintenance(), name="session-maintenance")
         asyncio.create_task(ensure_lobby_panel() if config.lobby_create_panel else remove_lobby_panel())
         asyncio.create_task(status_heartbeat())
         try:(config.data_dir/"stop.request").unlink(missing_ok=True)

@@ -524,6 +524,8 @@ class GenerationEngine:
         seed: int | None = None,
         progress: ProgressCallback | None = None,
     ) -> GenerationResult:
+        if self.store.is_deleted(key):
+            raise GenerationError("La sesión ya fue eliminada o se está limpiando.")
         if key in self._active_keys:
             raise GenerationError("Ya hay una generación en curso para este Archi.")
         self._active_keys.add(key)
@@ -634,6 +636,9 @@ class GenerationEngine:
         self._active_processes[key] = proc
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=45)
+        except asyncio.CancelledError:
+            await self._terminate_process(proc)
+            raise
         except asyncio.TimeoutError:
             await self._terminate_process(proc)
             raise GenerationError("No pude construir el catálogo de hints a tiempo.")

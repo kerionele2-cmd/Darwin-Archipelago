@@ -4,6 +4,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import re
 import shutil
 import time
 import uuid
@@ -54,6 +55,7 @@ class SessionStore:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         (config.data_dir / "imports").mkdir(parents=True, exist_ok=True)
         self._locks: dict[str, asyncio.Lock] = {}
+        self._deleted_keys: set[str] = set()
         # Caché del estado ya validado/normalizado, validada por (mtime_ns, tamaño).
         # Antes cada consulta (embeds, autocompletados, paneles) releía y normalizaba
         # state.json completo desde disco.
@@ -66,6 +68,18 @@ class SessionStore:
     def lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
 
+    def is_deleted(self, key: str) -> bool:
+        """Whether cleanup has removed or is currently removing this session."""
+        return key in self._deleted_keys
+
+    def retire_session(self, key: str) -> None:
+        """Block writes while a confirmed cleanup waits for its tasks to stop."""
+        self._deleted_keys.add(key)
+
+    def _ensure_session_active(self, key: str) -> None:
+        if self.is_deleted(key):
+            raise StateError("La sesión fue eliminada y no puede volver a escribirse.")
+
     def session_dir(self, key: str) -> Path:
         return self.sessions_dir / key
 
@@ -73,21 +87,25 @@ class SessionStore:
         return self.session_dir(key) / "state.json"
 
     def players_dir(self, key: str) -> Path:
+        self._ensure_session_active(key)
         p = self.session_dir(key) / "Players"
         p.mkdir(parents=True, exist_ok=True)
         return p
 
     def apworlds_dir(self, key: str) -> Path:
+        self._ensure_session_active(key)
         p = self.session_dir(key) / "APWorlds"
         p.mkdir(parents=True, exist_ok=True)
         return p
 
     def output_dir(self, key: str) -> Path:
+        self._ensure_session_active(key)
         p = self.session_dir(key) / "output"
         p.mkdir(parents=True, exist_ok=True)
         return p
 
     def runtime_dir(self, key: str) -> Path:
+        self._ensure_session_active(key)
         p = self.session_dir(key) / "runtime"
         p.mkdir(parents=True, exist_ok=True)
         return p
@@ -367,6 +385,7 @@ class SessionStore:
         return True
 
     def save(self, key: str, data: dict[str, Any]) -> None:
+        self._ensure_session_active(key)
         path = self.state_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = dict(data)
@@ -973,3 +992,64 @@ class SessionStore:
         data = self.load(key)
         data["closed"] = True
         self.save(key, data)
+
+    async def delete_session(self, key: str) -> bool:
+        """Remove one session's local files, without touching shared data.
+
+        Callers must first stop that session's generation/monitor tasks. Keep
+        its lock after deletion so work already waiting on it remains serialized.
+        """
+        if not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None:
+            raise StateError("La clave de la sesión no es válida para eliminarla.")
+        async with self.lock(key):
+            was_deleted = self.is_deleted(key)
+            # Block late callbacks as soon as removal starts, including while
+            # rmtree runs in its worker thread and yields back to the event loop.
+            self._deleted_keys.add(key)
+            deletion = asyncio.create_task(asyncio.to_thread(self._delete_session_directory, key))
+            cancelled = None
+            try:
+                while True:
+                    try:
+                        deleted = await asyncio.shield(deletion)
+                        break
+                    except asyncio.CancelledError as exc:
+                        if deletion.cancelled():
+                            # Shutdown cancelled the worker task too: its thread
+                            # may still be deleting, so keep writes blocked.
+                            raise
+                        # Cancellation cannot stop rmtree's thread. Retain the
+                        # session lock until it finishes, then propagate it.
+                        cancelled = exc
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                if not was_deleted:
+                    self._deleted_keys.discard(key)
+                raise
+            self._cache.pop(key, None)
+            if cancelled is not None:
+                raise cancelled
+            return deleted
+
+    def _delete_session_directory(self, key: str) -> bool:
+        target = self.sessions_dir / key
+        # A session root must be an ordinary child directory. Reject links at
+        # either root instead of risking deleting a redirected directory.
+        if (self.sessions_dir.is_symlink() or self.sessions_dir.is_junction()
+                or target.is_symlink() or target.is_junction()):
+            raise StateError("No se puede eliminar una sesión cuya carpeta sea un enlace simbólico.")
+        if target.parent.resolve() != self.sessions_dir.resolve():
+            raise StateError("La carpeta de la sesión está fuera del directorio de sesiones.")
+        if not target.exists():
+            return False
+        if not target.is_dir():
+            raise StateError("La ruta de la sesión no es una carpeta.")
+        try:
+            # shutil.rmtree unlinks nested symlinks; it does not follow them.
+            shutil.rmtree(target)
+        except FileNotFoundError:
+            if not target.exists():
+                return False
+            raise
+        return True
