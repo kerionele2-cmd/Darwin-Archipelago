@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import sys
+import queue
 import threading
+import time
 from pathlib import Path
 
 try:
     import tkinter as tk
-    from tkinter import messagebox, scrolledtext
+    from tkinter import messagebox, scrolledtext, ttk
 except ImportError:  # Python sin Tcl/Tk
     if sys.platform == "win32":
         import ctypes
@@ -25,10 +27,12 @@ except ImportError:  # Python sin Tcl/Tk
     sys.exit(1)
 
 from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError
+from session_overview import SessionOverview, SessionSnapshot, read_session_snapshot
 from status_panel import release_panel
 
 ROOT = Path(__file__).resolve().parent
 MAX_LOG_LINES = 1500
+SESSION_REFRESH_SECONDS = 3.0
 STATES = {
     "off": ("APAGADO", "#c0392b", "Darwin está apagado"),
     "starting": ("ENCENDIENDO…", "#d68910", "Arrancando, espera unos segundos"),
@@ -42,10 +46,16 @@ class App:
         self.runner = BotRunner(ROOT)
         self.env = self.runner.environment
         self.stopping = False
+        self._session_updates: queue.Queue[tuple[Path, SessionSnapshot]] = queue.Queue()
+        self._sessions_loading = False
+        self._next_session_refresh = 0.0
+        self._session_snapshot: SessionSnapshot | None = None
+        self._sessions_by_key: dict[str, SessionOverview] = {}
+        self._configuring = False
         self.root = tk.Tk()
         self.root.title("Darwin Panel")
-        self.root.geometry("640x520")
-        self.root.minsize(520, 380)
+        self.root.geometry("980x700")
+        self.root.minsize(760, 540)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.badge = tk.Label(self.root, font=("Segoe UI", 26, "bold"), fg="white", pady=14)
@@ -61,16 +71,146 @@ class App:
                                  bg="#c0392b", fg="white", activebackground="#922b21", command=self.turn_off)
         self.btn_on.grid(row=0, column=0, padx=8)
         self.btn_off.grid(row=0, column=1, padx=8)
+        self.btn_settings = tk.Button(row, text="Configuración", width=14, font=("Segoe UI", 11),
+                                      command=self.configure_installation)
+        self.btn_settings.grid(row=0, column=2, padx=8)
 
         self.info = tk.Label(self.root, font=("Segoe UI", 9), fg="#555", text=self._info_text())
         self.info.pack()
-        self.log = scrolledtext.ScrolledText(self.root, height=14, font=("Consolas", 9), bg="#111", fg="#ddd",
+        self.tabs = ttk.Notebook(self.root)
+        self.tabs.pack(fill="both", expand=True, padx=10, pady=10)
+        self.sessions_tab = ttk.Frame(self.tabs, padding=8)
+        self.log_tab = ttk.Frame(self.tabs)
+        self.tabs.add(self.sessions_tab, text="Sesiones")
+        self.tabs.add(self.log_tab, text="Registro")
+        self._build_sessions_tab()
+        self.log = scrolledtext.ScrolledText(self.log_tab, height=14, font=("Consolas", 9), bg="#111", fg="#ddd",
                                              insertbackground="#ddd", state="disabled")
-        self.log.pack(fill="both", expand=True, padx=10, pady=10)
+        self.log.pack(fill="both", expand=True)
         self.render()
         self.root.after(300, self.tick)
+        self._request_sessions_refresh(force=True)
 
     # ---- utilidades ----
+    def _build_sessions_tab(self) -> None:
+        header = ttk.Frame(self.sessions_tab)
+        header.pack(fill="x", pady=(0, 6))
+        self.session_summary = ttk.Label(header, text="Leyendo sesiones…")
+        self.session_summary.pack(side="left")
+        ttk.Button(header, text="Actualizar", command=lambda: self._request_sessions_refresh(force=True)).pack(side="right")
+        self.sessions_tree = self._make_tree(
+            self.sessions_tab,
+            (("name", "Partida", 310), ("status", "Estado", 140),
+             ("yaml", "YAML", 90), ("apworld", "APWorld", 90)), height=6,
+        )
+        self.sessions_tree.bind("<<TreeviewSelect>>", self._show_selected_session)
+        ttk.Label(
+            self.sessions_tab,
+            text="Archivos detectados / esperados. La lista muestra las sesiones abiertas guardadas; no verifica la conexión de la sala.",
+            wraplength=860,
+        ).pack(fill="x", pady=(5, 10))
+        self.session_detail = ttk.Label(self.sessions_tab, text="Selecciona una partida para ver sus archivos.")
+        self.session_detail.pack(fill="x", pady=(0, 5))
+        self.files_tree = self._make_tree(
+            self.sessions_tab,
+            (("kind", "Tipo", 80), ("filename", "Archivo", 240),
+             ("present", "Detectado", 100), ("slots", "Jugador / slot", 150),
+             ("games", "Juego", 210)), height=7,
+        )
+        self.files_tree.tag_configure("missing", foreground="#b03a2e")
+        self.files_tree.tag_configure("found", foreground="#196f3d")
+
+    @staticmethod
+    def _make_tree(parent, columns, *, height):
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=True)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        tree = ttk.Treeview(frame, columns=tuple(c[0] for c in columns), show="headings", height=height)
+        for name, title, width in columns:
+            tree.heading(name, text=title)
+            tree.column(name, width=width, minwidth=60, stretch=True)
+        vertical = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        horizontal = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        return tree
+
+    def _request_sessions_refresh(self, *, force: bool = False) -> None:
+        if getattr(self, "_configuring", False):
+            return
+        if self._sessions_loading or (not force and time.monotonic() < self._next_session_refresh):
+            return
+        self._sessions_loading = True
+        self._next_session_refresh = time.monotonic() + SESSION_REFRESH_SECONDS
+        data_dir = self.runner.data_dir
+
+        def read() -> None:
+            try:
+                snapshot = read_session_snapshot(data_dir)
+            except Exception:
+                snapshot = SessionSnapshot(error="No se pudieron actualizar las sesiones.")
+            # Worker threads only read files and write the queue, never Tk widgets.
+            self._session_updates.put((data_dir, snapshot))
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _apply_session_updates(self) -> None:
+        while True:
+            try:
+                data_dir, snapshot = self._session_updates.get_nowait()
+            except queue.Empty:
+                return
+            self._sessions_loading = False
+            if data_dir != self.runner.data_dir:
+                self._next_session_refresh = 0.0
+                continue
+            if snapshot == self._session_snapshot:
+                continue
+            selected = self.sessions_tree.selection()
+            selected_key = selected[0] if selected else None
+            self._session_snapshot = snapshot
+            self._sessions_by_key = {session.key: session for session in snapshot.sessions}
+            for row in self.sessions_tree.get_children():
+                self.sessions_tree.delete(row)
+            for session in snapshot.sessions:
+                yaml_count = f"{sum(file.present for file in session.yamls)} / {len(session.yamls)}"
+                apworld_count = f"{sum(file.present for file in session.apworlds)} / {len(session.apworlds)}"
+                self.sessions_tree.insert("", "end", iid=session.key, values=(
+                    session.name, session.status, yaml_count, apworld_count,
+                ))
+            text = f"{len(snapshot.sessions)} sesión(es) abierta(s)"
+            if not snapshot.sessions:
+                text = "Todavía no hay sesiones abiertas en la carpeta de datos activa."
+            if snapshot.unreadable:
+                text += f" · No se pudo leer {snapshot.unreadable} sesión(es); sus archivos se conservan."
+            self.session_summary.configure(text=snapshot.error or text)
+            if selected_key not in self._sessions_by_key:
+                selected_key = snapshot.sessions[0].key if snapshot.sessions else None
+            if selected_key is not None:
+                self.sessions_tree.selection_set(selected_key)
+                self.sessions_tree.focus(selected_key)
+            self._show_selected_session()
+
+    def _show_selected_session(self, _event=None) -> None:
+        selected = self.sessions_tree.selection()
+        session = self._sessions_by_key.get(selected[0]) if selected else None
+        for row in self.files_tree.get_children():
+            self.files_tree.delete(row)
+        if session is None:
+            self.session_detail.configure(text="Selecciona una partida para ver sus archivos.")
+            return
+        self.session_detail.configure(text=f"{session.name} · {session.status}")
+        if not session.files:
+            self.session_detail.configure(text=f"{session.name} · Todavía no se han detectado YAMLs ni APWorlds.")
+        for index, file in enumerate(session.files):
+            self.files_tree.insert("", "end", iid=str(index), values=(
+                file.kind, file.filename, "✓ Sí" if file.present else "⚠ Falta",
+                ", ".join(file.slots) or "—", ", ".join(file.games) or "—",
+            ), tags=("found" if file.present else "missing",))
+
     def _info_text(self) -> str:
         operator = self.env.get("OPERATOR_NAME") or "este PC"
         lobby = "panel de estado activo" if self.env.get("ARCHIPELAGO_LOBBY_CHANNEL_ID") else \
@@ -93,13 +233,34 @@ class App:
         self.subtitle.configure(text=sub)
         self.btn_on.configure(state="normal" if state == "off" else "disabled")
         self.btn_off.configure(state="normal" if state in {"on", "starting"} else "disabled")
+        self.btn_settings.configure(state="normal" if state == "off" else "disabled")
 
     # ---- acciones ----
+    def configure_installation(self) -> None:
+        if self.runner.running or self.stopping:
+            messagebox.showinfo("Configuración", "Apaga el bot antes de cambiar su configuración.")
+            return
+        from iniciar_darwin import configurar
+        self._configuring = True
+        try:
+            configured = configurar(ROOT, self.root, force=True)
+        finally:
+            import gc
+            gc.collect()
+            self._configuring = False
+        if configured:
+            self.runner = BotRunner(ROOT)
+            self.env = self.runner.environment
+            self.info.configure(text=self._info_text())
+            self._next_session_refresh = 0.0
+            self._request_sessions_refresh(force=True)
+
     def turn_on(self) -> None:
         try:
             self.runner.start()
             self.env = self.runner.environment
             self.info.configure(text=self._info_text())
+            self._next_session_refresh = 0.0
             self.write("— Encendiendo Darwin —")
         except RunnerError as exc:
             messagebox.showerror("Darwin Panel", str(exc))
@@ -138,6 +299,8 @@ class App:
         self.render()
 
     def tick(self) -> None:
+        self._apply_session_updates()
+        self._request_sessions_refresh()
         for line in self.runner.tick():
             self.write(line)
         if not self.stopping and self.runner.state == "off" and self.runner.exit_code is not None:

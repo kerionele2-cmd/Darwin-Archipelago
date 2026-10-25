@@ -64,20 +64,26 @@ Límites por defecto: 32 MB para adjunto directo de Discord y 512 MB para `impor
 
 ## Instalación limpia en Windows
 
-1. Instala **Python 3.12 de 64 bits**.
-2. Extrae este ZIP en una carpeta nueva. No mezcles archivos de una versión antigua.
-3. Ejecuta `setup.bat`.
-4. Abre `.env` y configura, como mínimo:
+Descarga [Darwin organizado](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Darwin_organizado.zip) y extrae el ZIP en una carpeta nueva. Su primera capa contiene únicamente:
 
-```env
-DISCORD_TOKEN=tu_token_real
-DISCORD_GUILD_ID=id_de_tu_servidor
+```text
+INICIAR.bat
+Darwin/
 ```
 
-5. En Discord Developer Portal activa **Intención de contenido de mensajes**.
-6. Ejecuta `start.bat`.
+1. Necesitas **Python 3.12 de 64 bits** con su launcher de Windows y **Git** para la primera instalación de las dependencias oficiales.
+2. Abre **INICIAR.bat**. Prepara las dependencias la primera vez y después abre Darwin Panel.
+3. Si ya usabas el bot, apaga la copia anterior y pulsa **Importar instalación anterior**. Selecciona la carpeta donde estaba el programa, sin buscar archivos individuales. Se copian la configuración y los datos, incluido el permiso de propietario de las salas, y se ajustan las rutas de las seeds. La instalación anterior se conserva intacta; no se sobrescribe un destino que ya tenga datos o configuración activa.
+4. Para una instalación nueva, introduce el token, los IDs y tu nombre en el formulario. También puedes editar esos datos con **Configuración** mientras el bot está apagado.
+5. En Discord Developer Portal activa **Intención de contenido de mensajes** y en el panel pulsa **ENCENDER**.
 
-`setup.bat` primero verifica que la copia incluida de Archipelago 0.6.8 tenga los recursos runtime que necesitan sus worlds. Después crea `.venv`, instala las dependencias del bot y ejecuta `Archipelago/ModuleUpdate.py`. Si faltara un recurso, setup se detiene en vez de intentar generar con una instalación incompleta.
+La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No muevas un entorno virtual antiguo a mano: el primer inicio prepara uno para esta instalación. No enciendas las dos copias a la vez. No publiques las carpetas de datos ni el archivo de configuración.
+
+## Sesiones y archivos desde el panel
+
+La pestaña **Sesiones** muestra las partidas abiertas, tanto en preparación como generadas o con sala creada. Al seleccionar una, aparecen sus YAML y APWorld, el jugador/juego y si su copia local está presente o falta. Se actualiza cada tres segundos sin importar los worlds ni leer los paquetes grandes. **Sala creada** indica que la sala está guardada; no confirma que el servidor remoto esté conectado. La pestaña **Registro** mantiene los mensajes de funcionamiento.
+
+Los mensajes de Discord reciben **✅** cuando todos sus archivos compatibles se han aceptado y conservan una copia local. También se reparan marcas pendientes al reiniciar, sin volver a importar los APWorld ya guardados. Un mensaje con archivos rechazados o ausentes no se marca como completamente aceptado. Si Discord deniega la reacción, el registro indica los permisos que faltan; un fallo al refrescar el panel no impide marcar un archivo correctamente recibido.
 
 ## Permisos de Discord recomendados
 
@@ -87,6 +93,7 @@ DISCORD_GUILD_ID=id_de_tu_servidor
 - Crear hilos públicos
 - Gestionar hilos
 - Leer historial de mensajes
+- Añadir reacciones
 - Adjuntar archivos
 - Insertar enlaces
 - Gestionar mensajes

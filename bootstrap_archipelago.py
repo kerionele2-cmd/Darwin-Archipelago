@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -27,34 +28,50 @@ def check_python() -> None:
 
 def run(cmd: list[str], *, cwd: Path | None = None) -> None:
     print("\n> " + " ".join(cmd))
-    subprocess.run(cmd, cwd=str(cwd) if cwd else None, check=True)
+    env = dict(os.environ, PIP_NO_INPUT="1", PIP_DISABLE_PIP_VERSION_CHECK="1", GIT_TERMINAL_PROMPT="0")
+    subprocess.run(
+        cmd, cwd=str(cwd) if cwd else None, check=True,
+        stdin=subprocess.DEVNULL, env=env,
+    )
 
 
 def venv_python() -> Path:
-    return VENV / "Scripts" / "python.exe"
+    return VENV / "Scripts" / "python.exe" if os.name == "nt" else VENV / "bin" / "python"
 
 
 def create_venv() -> None:
-    if venv_python().exists():
+    py_path = venv_python()
+    if py_path.exists():
         try:
             probe = subprocess.run(
-                [str(venv_python()), "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"],
+                [str(py_path), "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor} {64 if sys.maxsize > 2**32 else 32}')"],
                 capture_output=True,
                 text=True,
                 check=True,
+                stdin=subprocess.DEVNULL,
             )
-            if probe.stdout.strip() != "3.12":
-                print(f"El .venv existente usa Python {probe.stdout.strip()}; se recreara con Python 3.12...")
-                shutil.rmtree(VENV)
-        except Exception:
-            print("El .venv existente no se pudo validar; se recreara con Python 3.12...")
-            shutil.rmtree(VENV, ignore_errors=True)
-    if not venv_python().exists():
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "No pude verificar el entorno .venv existente. No lo he borrado ni modificado. "
+                "Conserva una copia o renombra esa carpeta antes de preparar un entorno nuevo."
+            ) from exc
+        if probe.stdout.strip() != "3.12 64":
+            raise RuntimeError(
+                "El entorno .venv existente no usa Python 3.12 de 64 bits. "
+                "No lo he borrado ni modificado. Conserva una copia o renombra esa carpeta "
+                "antes de preparar un entorno nuevo."
+            )
+    else:
+        if VENV.exists() and any(VENV.iterdir()):
+            raise RuntimeError(
+                "La carpeta .venv existente no contiene el Python esperado para este sistema. "
+                "No la he borrado ni modificado. Conserva una copia o renombrala antes de continuar."
+            )
         print("Creando entorno virtual .venv con Python 3.12...")
-        venv.EnvBuilder(with_pip=True).create(VENV)
-    py = str(venv_python())
-    run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
-    run([py, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")])
+        venv.EnvBuilder(with_pip=True, symlinks=os.name != "nt").create(VENV)
+    py = str(py_path)
+    run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools>=75,<81", "wheel"], cwd=ROOT)
+    run([py, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")], cwd=ROOT)
 
 
 def detect_version() -> str:
@@ -85,12 +102,19 @@ def verify_bundled_archipelago() -> None:
 
 def install_archipelago_dependencies() -> None:
     py = str(venv_python())
-    module_update = AP_DIR / "ModuleUpdate.py"
-    if not module_update.exists():
-        raise RuntimeError("No encuentro ModuleUpdate.py en Archipelago.")
+    core_requirements = AP_DIR / "requirements.txt"
+    if not core_requirements.is_file() or not (AP_DIR / "ModuleUpdate.py").is_file():
+        raise RuntimeError("Faltan los requisitos o ModuleUpdate.py de Archipelago.")
     print("\nInstalando dependencias de Archipelago.")
-    print("Si Archipelago pide confirmacion, presiona ENTER para continuar.\n")
-    run([py, str(module_update)], cwd=AP_DIR)
+    # ModuleUpdate invokes pip without propagating installation errors. Execute
+    # each declared requirements file directly and keep its constraints/hashes.
+    run([py, "-m", "pip", "install", "-r", str(core_requirements)], cwd=AP_DIR)
+    for requirements in sorted((AP_DIR / "worlds").glob("*/requirements.txt")):
+        run([
+            py, "-m", "pip", "install", "-r", str(requirements),
+            "--constraint", str(core_requirements),
+        ], cwd=AP_DIR)
+    run([py, "-m", "pip", "check"], cwd=ROOT)
 
 
 def make_env() -> None:
@@ -98,7 +122,7 @@ def make_env() -> None:
     example = ROOT / ".env.example"
     if not env.exists():
         shutil.copy2(example, env)
-        print("\nSe creo .env. Debes abrirlo y poner DISCORD_TOKEN y DISCORD_GUILD_ID.")
+        print("\nSe creo la plantilla de configuracion. INICIAR.bat abrira el panel para continuar.")
 
 
 def main() -> None:
@@ -111,8 +135,7 @@ def main() -> None:
     make_env()
     print("\n============================================")
     print("INSTALACION TERMINADA")
-    print("1) Abre .env y configura Discord.")
-    print("2) Ejecuta start.bat para iniciar el bot.")
+    print("Ejecuta INICIAR.bat en la carpeta principal para abrir Darwin Panel.")
     print("============================================")
 
 

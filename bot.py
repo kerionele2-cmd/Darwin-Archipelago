@@ -495,6 +495,15 @@ async def invalidate_remote_room(key: str) -> None:
     if task: task.cancel()
 
 
+class ExistingSessionInput(StateError):
+    """A byte-identical input already has a verified session copy."""
+
+    def __init__(self, kind: str, filename: str):
+        super().__init__("Ese archivo ya fue agregado a la sesión.")
+        self.kind = kind
+        self.filename = filename
+
+
 async def add_yaml_bytes(
     thread: discord.Thread,
     key: str,
@@ -510,18 +519,23 @@ async def add_yaml_bytes(
     safe = safe_yaml_filename(filename)
     # yaml.safe_load de hasta MAX_YAML_KB bloqueaba el gateway; se ejecuta en un hilo.
     info = await asyncio.to_thread(parse_yaml, content, safe)
-    stored = await store.add_yaml(
-        key,
-        filename=safe,
-        original_name=filename,
-        content=content,
-        uploader_id=uploader_id,
-        source_message_id=source_message_id,
-        source_attachment_id=source_attachment_id,
-        slots=list(info.slots),
-        games=list(info.games),
-        document_count=info.document_count,
-    )
+    try:
+        stored = await store.add_yaml(
+            key,
+            filename=safe,
+            original_name=filename,
+            content=content,
+            uploader_id=uploader_id,
+            source_message_id=source_message_id,
+            source_attachment_id=source_attachment_id,
+            slots=list(info.slots),
+            games=list(info.games),
+            document_count=info.document_count,
+        )
+    except StateError as exc:
+        if "ya fue agregado" in str(exc).casefold():
+            raise ExistingSessionInput("yaml", safe) from exc
+        raise
     await invalidate_remote_room(key)
     return stored
 
@@ -552,19 +566,28 @@ async def add_apworld_bytes(
         max_uncompressed=config.max_apworld_uncompressed_bytes,
         max_files=config.max_apworld_files,
     )
-    stored = await store.add_apworld(
-        key,
-        filename=info.stored_name,
-        original_name=info.original_name,
-        content=info.content,
-        uploader_id=uploader_id,
-        source_message_id=source_message_id,
-        source_attachment_id=source_attachment_id,
-        game=info.game,
-        world_version=info.world_version,
-        package_root=info.package_root,
-        sha256=info.sha256,
-    )
+    try:
+        stored = await store.add_apworld(
+            key,
+            filename=info.stored_name,
+            original_name=info.original_name,
+            content=info.content,
+            uploader_id=uploader_id,
+            source_message_id=source_message_id,
+            source_attachment_id=source_attachment_id,
+            game=info.game,
+            world_version=info.world_version,
+            package_root=info.package_root,
+            sha256=info.sha256,
+        )
+    except StateError as exc:
+        if "ya fue agregado" in str(exc).casefold():
+            matching = next((r for r in store.apworld_records(key) if r.sha256 == info.sha256), None)
+            if matching is None:
+                matching = next((r for r in store.apworld_records(key) if r.filename == info.stored_name), None)
+            if matching is not None:
+                raise ExistingSessionInput("apworld", matching.filename) from exc
+        raise
     await invalidate_remote_room(key)
     return stored, info.warnings
 
@@ -2013,6 +2036,8 @@ async def delete_local_session(
         _cleanup_marker_path(key).unlink(missing_ok=True)
         _pending_session_cleanup.pop(key, None)
         _recent_hints.pop(key, None)
+        for warning in [warning for warning in _attachment_feedback_warnings if warning[0] == key]:
+            _attachment_feedback_warnings.discard(warning)
         for mapping in (pending_release_actors, recent_goals):
             for entry in [entry for entry in mapping if entry[0] == key]:
                 mapping.pop(entry, None)
@@ -2238,6 +2263,163 @@ def ensure_room_monitor(thread:discord.Thread,key:str):
     room_monitor_tasks[key]=asyncio.create_task(room_monitor(thread,key),name=f"room-monitor-{key}")
 
 
+_attachment_feedback_warnings: set[tuple[str, str, str]] = set()
+
+
+def _supported_message_files(message: discord.Message) -> list[tuple[Any, bool]]:
+    entries: list[tuple[Any, bool]] = []
+    seen: set[int] = set()
+    sources = [(message.attachments, False)]
+    sources.extend((getattr(s, "attachments", []), True)
+                   for s in (getattr(message, "message_snapshots", []) or []))
+    for attachments, forwarded in sources:
+        for attachment in attachments:
+            try:
+                attachment_id = int(attachment.id)
+            except (TypeError, ValueError, AttributeError):
+                attachment_id = id(attachment)
+            if attachment_id in seen:
+                continue
+            seen.add(attachment_id)
+            if attachment.filename.casefold().endswith((".yaml", ".yml", ".apworld", ".zip")):
+                entries.append((attachment, forwarded))
+    return entries
+
+
+def _saved_input_records(key: str) -> list[tuple[Any, bool]]:
+    """Read metadata/existence only: repairing a check never reads large APWorlds."""
+    result = []
+    for record in (*store.yaml_records(key), *store.apworld_records(key)):
+        directory = "Players" if record.kind == "yaml" else "APWorlds"
+        path = store.session_dir(key) / directory / record.filename
+        exists = (Path(record.filename).name == record.filename
+                  and path.is_file() and not path.is_symlink())
+        result.append((record, exists))
+    return result
+
+
+def _attachment_check_aliases(key: str) -> dict[str, dict]:
+    raw = store.ui(key).get("attachment_check_aliases", {})
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): v for k, v in raw.items()
+        if str(k).isdigit() and isinstance(v, dict)
+        and type(v.get("message_id")) is int
+        and v.get("kind") in {"yaml", "apworld"}
+        and isinstance(v.get("filename"), str)
+    }
+
+
+def _saved_message_attachment(
+    records: list[tuple[Any, bool]], message_id: int, attachment: Any,
+    aliases: dict[str, dict] | None = None,
+):
+    try:
+        attachment_id = int(attachment.id)
+    except (TypeError, ValueError, AttributeError):
+        attachment_id = None
+    alias = (aliases or {}).get(str(attachment_id), {})
+    for record, exists in records:
+        if attachment_id is not None and record.source_attachment_id == attachment_id:
+            return record, exists
+        if (alias.get("message_id") == message_id and alias.get("kind") == record.kind
+                and alias.get("filename") == record.filename):
+            return record, exists
+    return None
+
+
+def _attachment_feedback_warning(key: str, action: str, exc: Exception) -> None:
+    category = "permisos" if isinstance(exc, discord.Forbidden) else type(exc).__name__
+    warning = key, action, category
+    if warning not in _attachment_feedback_warnings:
+        _attachment_feedback_warnings.add(warning)
+        log.warning(
+            "No pude %s en la sesión %s: %s. Comprueba los permisos de "
+            "Añadir reacciones y Leer el historial de mensajes.", action, key, category,
+        )
+
+
+async def _sync_attachment_check(message: discord.Message, key: str, *, accepted: bool) -> None:
+    own_check = any(str(r.emoji) == "✅" and r.me for r in (getattr(message, "reactions", []) or []))
+    success = True
+    try:
+        if accepted and not own_check:
+            await message.add_reaction("✅")
+        elif not accepted and own_check and bot.user is not None:
+            await message.remove_reaction("✅", bot.user)
+    except (discord.Forbidden, discord.NotFound, discord.HTTPException) as exc:
+        success = False
+        _attachment_feedback_warning(key, "actualizar la marca ✅", exc)
+    # Remember failures separately from the history cursor, including identical
+    # duplicate messages which do not have their own input-record metadata.
+    if not store.exists(key) or key in _cleaning_sessions:
+        return
+    values = store.ui(key).get("attachment_check_retry_message_ids", [])
+    pending = set()
+    if isinstance(values, list):
+        for value in values:
+            try:
+                pending.add(int(value))
+            except (TypeError, ValueError):
+                continue
+    before = set(pending)
+    if success:
+        pending.discard(int(message.id))
+    else:
+        pending.add(int(message.id))
+    if pending != before:
+        store.set_ui(key, attachment_check_retry_message_ids=sorted(pending)[-256:])
+
+
+async def repair_saved_attachment_checks(
+    thread: discord.Thread, key: str, *, skip_message_ids: set[int] | None = None,
+) -> None:
+    """Repair saved source messages directly, independently of the history cursor."""
+    records = _saved_input_records(key)
+    aliases = _attachment_check_aliases(key)
+    message_ids = {record.source_message_id for record, _exists in records
+                   if record.source_message_id is not None}
+    for alias in aliases.values():
+        if type(alias.get("message_id")) is int:
+            message_ids.add(alias["message_id"])
+    retry_ids = store.ui(key).get("attachment_check_retry_message_ids", [])
+    if isinstance(retry_ids, list):
+        for value in retry_ids:
+            try:
+                message_ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+    for message_id in sorted(message_ids - (skip_message_ids or set())):
+        try:
+            message = await thread.fetch_message(message_id)
+            relevant = _supported_message_files(message)
+            linked = [(record, exists) for record, exists in records
+                      if record.source_message_id == message_id]
+            has_alias = any(a.get("message_id") == message_id for a in aliases.values())
+            needs_legacy_validation = (not has_alias and any(
+                record.source_attachment_id is None for record, _exists in linked
+            ))
+            if (not linked and not has_alias) or needs_legacy_validation:
+                # Only an earlier failed check of an unlinked legacy duplicate
+                # needs normal validation. Ordinary saved messages need no read().
+                await process_message_attachments(message, silent=True, refresh=False, remember_scan=False)
+                continue
+            accepted = bool(linked or relevant) and all(exists for _record, exists in linked)
+            for attachment, _forwarded in relevant:
+                match = _saved_message_attachment(records, message_id, attachment, aliases)
+                if match is None or not match[1]:
+                    accepted = False
+                    break
+            await _sync_attachment_check(message, key, accepted=accepted)
+        except discord.NotFound:
+            # A deleted Discord source does not invalidate its preserved input.
+            continue
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            _attachment_feedback_warning(key, "recuperar las marcas de archivos del historial", exc)
+            if isinstance(exc, discord.Forbidden):
+                break
+
 
 async def process_message_attachments(
     message: discord.Message,
@@ -2248,8 +2430,8 @@ async def process_message_attachments(
 ) -> int:
     """Copy supported attachments into Darwin's own persistent session storage.
 
-    This function is also used during startup history recovery. In silent mode it
-    does not react/send notices, so restarting Darwin cannot spam old messages.
+    This function is also used during startup history recovery. Silent mode only
+    suppresses text notices; accepted inputs still receive their missing ✅.
     Returns the number of newly accepted files.
     """
     if message.author.bot or not isinstance(message.channel, discord.Thread):
@@ -2258,37 +2440,16 @@ async def process_message_attachments(
     if key in _cleaning_sessions or not store.exists(key):
         return 0
 
-    entries: list[tuple[Any, bool]] = []
-    seen_attachment_ids: set[int] = set()
-    for att in message.attachments:
-        try:
-            aid = int(att.id)
-        except Exception:
-            aid = id(att)
-        if aid not in seen_attachment_ids:
-            entries.append((att, False))
-            seen_attachment_ids.add(aid)
-    for snapshot in getattr(message, "message_snapshots", []) or []:
-        for att in getattr(snapshot, "attachments", []) or []:
-            try:
-                aid = int(att.id)
-            except Exception:
-                aid = id(att)
-            if aid not in seen_attachment_ids:
-                entries.append((att, True))
-                seen_attachment_ids.add(aid)
-
-    relevant = [
-        (att, is_forwarded)
-        for att, is_forwarded in entries
-        if att.filename.casefold().endswith((".yaml", ".yml", ".apworld", ".zip"))
-    ]
+    relevant = _supported_message_files(message)
     if not relevant:
         return 0
 
     # History is rescanned on restart. Never import the same Discord attachment twice.
-    already_saved = store.source_attachment_ids(key)
+    saved_records = _saved_input_records(key)
+    aliases = _attachment_check_aliases(key)
+    aliases_changed = False
     added_count = 0
+    accepted_count = 0
     errors: list[str] = []
     warnings: list[str] = []
     forwarded_added = 0
@@ -2297,7 +2458,12 @@ async def process_message_attachments(
             aid = int(att.id)
         except Exception:
             aid = None
-        if aid is not None and aid in already_saved:
+        match = _saved_message_attachment(saved_records, int(message.id), att, aliases)
+        if match is not None:
+            if match[1]:
+                accepted_count += 1
+            else:
+                errors.append(f"• `{att.filename}`: el archivo registrado no tiene una copia local disponible.")
             continue
         lower = att.filename.casefold()
         try:
@@ -2322,17 +2488,29 @@ async def process_message_attachments(
                     store.assign_input_owner(key, "apworld", name, None)
                     forwarded_added += 1
             added_count += 1
-            if aid is not None:
-                already_saved.add(aid)
-        except StateError as exc:
-            # A history rescan can encounter the same bytes from an older record that
-            # predates source_attachment_id. Treat a duplicate as already preserved.
-            if silent and "ya fue agregado" in str(exc).casefold():
+            accepted_count += 1
+        except ExistingSessionInput as exc:
+            stored = next(((r, exists) for r, exists in _saved_input_records(key)
+                           if r.kind == exc.kind and r.filename == exc.filename), None)
+            if stored is None or not stored[1]:
+                errors.append(f"• `{att.filename}`: el archivo registrado no tiene una copia local disponible.")
                 continue
+            accepted_count += 1
+            if aid is not None:
+                aliases[str(aid)] = {
+                    "message_id": int(message.id), "kind": exc.kind, "filename": exc.filename,
+                }
+                aliases_changed = True
+        except StateError as exc:
             errors.append(f"• `{att.filename}`: {exc}")
         except Exception as exc:
             errors.append(f"• `{att.filename}`: {exc}")
 
+    if aliases_changed:
+        # A bounded metadata-only map allows repairing duplicate uploads without
+        # downloading/reimporting their potentially large APWorlds on restart.
+        bounded = sorted(aliases.items(), key=lambda entry: entry[1].get("message_id", 0))[-512:]
+        store.set_ui(key, attachment_check_aliases=dict(bounded))
     if remember_scan:
         try:
             previous = int(store.ui(key).get("history_scan_message_id") or 0)
@@ -2341,13 +2519,14 @@ async def process_message_attachments(
         if int(message.id) > previous:
             store.set_ui(key, history_scan_message_id=int(message.id))
 
+    await _sync_attachment_check(
+        message, key, accepted=accepted_count == len(relevant) and not errors,
+    )
     if added_count and refresh:
-        await refresh_panel(message.channel, key)
-    if added_count and not silent:
         try:
-            await message.add_reaction("✅")
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            pass
+            await refresh_panel(message.channel, key)
+        except Exception:
+            log.warning("Archivos guardados en %s, pero no pude actualizar el panel", key, exc_info=True)
     if (errors or warnings) and not silent:
         text = []
         if errors:
@@ -2419,6 +2598,7 @@ async def recover_session_history(thread: discord.Thread, key: str) -> int:
 
     added = 0
     last_seen_id = after_id
+    visited_message_ids: set[int] = set()
     try:
         async for message in thread.history(**kwargs):
             last_seen_id = max(last_seen_id, int(message.id))
@@ -2427,14 +2607,16 @@ async def recover_session_history(thread: discord.Thread, key: str) -> int:
             has_possible_files = bool(message.attachments) or bool(getattr(message, "message_snapshots", []) or [])
             if not has_possible_files:
                 continue
+            visited_message_ids.add(int(message.id))
             added += await process_message_attachments(
                 message, silent=True, refresh=False, remember_scan=False
             )
     except (discord.Forbidden, discord.HTTPException) as exc:
-        log.warning("No pude revisar historial para %s: %s", key, exc)
+        _attachment_feedback_warning(key, "revisar el historial de archivos", exc)
 
     if last_seen_id > after_id:
         store.set_ui(key, history_scan_message_id=last_seen_id)
+    await repair_saved_attachment_checks(thread, key, skip_message_ids=visited_message_ids)
     return added
 
 
