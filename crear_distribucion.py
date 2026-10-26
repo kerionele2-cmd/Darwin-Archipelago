@@ -24,7 +24,7 @@ APP_MODULES = (
     "iniciar_darwin.py", "ingest.py", "multidata_reader.py",
     "native_generate_runner.py", "oneshot_text_client.py", "preflight_runner.py",
     "readiness.py", "rom_requirements_runner.py", "runtime_common.py",
-    "session_overview.py", "status_panel.py", "storage.py",
+    "session_actions.py", "session_overview.py", "status_panel.py", "storage.py",
 )
 REQUIRED_ROOT_FILES = (LAUNCHER, ".env.example", "requirements.txt", "Diagnosticar_salas.bat", *APP_MODULES)
 ROM_SUFFIXES = frozenset({

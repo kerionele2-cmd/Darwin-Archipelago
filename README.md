@@ -79,11 +79,25 @@ Darwin/
 
 La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No muevas un entorno virtual antiguo a mano: el primer inicio prepara uno para esta instalación. No enciendas las dos copias a la vez. No publiques las carpetas de datos ni el archivo de configuración.
 
+Para actualizar una copia que ya tiene **INICIAR.bat** y la carpeta **Darwin**, descarga [solo los archivos de esta actualización](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/mejoras_panel_sesiones.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
+
 ## Sesiones y archivos desde el panel
 
-La pestaña **Sesiones** muestra las partidas abiertas, tanto en preparación como generadas o con sala creada. Al seleccionar una, aparecen sus YAML y APWorld, el jugador/juego y si su copia local está presente o falta. Se actualiza cada tres segundos sin importar los worlds ni leer los paquetes grandes. **Sala creada** indica que la sala está guardada; no confirma que el servidor remoto esté conectado. La pestaña **Registro** mantiene los mensajes de funcionamiento.
+La pestaña **Sesiones** muestra las partidas en preparación, generadas, con sala creada y cerradas. Al seleccionar una, aparecen sus YAML y APWorld, el jugador/juego y si su copia local está presente o falta. Se actualiza cada tres segundos sin cargar los worlds ni leer los paquetes grandes. **Sala creada** indica que la sala está guardada; no confirma que el servidor remoto esté conectado.
+
+Con Darwin encendido puedes seleccionar un archivo y pulsar **Eliminar archivo seleccionado**, o seleccionar una partida y usar **Eliminar sesión seleccionada**. Ambos piden confirmación y esperan el resultado del bot. Para retirar un archivo durante una generación, detenla primero. Eliminar una sesión detiene sus tareas y borra sus archivos y resultados locales; Darwin deja de gestionarla. **El hilo de Discord y la sala alojada en Archipelago se conservan**. Retirar un archivo de una partida generada tampoco modifica la seed ya alojada; necesitarás generar otra para aplicar el cambio.
+
+La pestaña **CMD / Consola** muestra la salida del bot y del generador en directo. Incluye botones para copiar, guardar o limpiar la vista. Se conserva una cantidad limitada de líneas para controlar el uso de memoria; limpiar la vista no borra archivos ni detiene el bot.
 
 Los mensajes de Discord reciben **✅** cuando todos sus archivos compatibles se han aceptado y conservan una copia local. También se reparan marcas pendientes al reiniciar, sin volver a importar los APWorld ya guardados. Un mensaje con archivos rechazados o ausentes no se marca como completamente aceptado. Si Discord deniega la reacción, el registro indica los permisos que faltan; un fallo al refrescar el panel no impide marcar un archivo correctamente recibido.
+
+**Borrar el mensaje con un YAML/APWorld dentro del hilo de la partida retira sus archivos de Darwin.** Si el bot estaba apagado, comprueba los mensajes guardados al reiniciar y antes de generar. Solo un mensaje confirmado como inexistente provoca la retirada; un fallo de red o permisos no borra nada. Borrar el original de un reenvío en otro canal no equivale a borrar el mensaje dentro de esta partida. También puedes retirar archivos mediante `/seed remove`, `/apworld remove` o desde la app. Las retiradas se recuerdan para que recuperar el historial no vuelva a importar el mismo adjunto; subirlo de nuevo en otro mensaje sí permite añadirlo otra vez.
+
+## Progreso y aviso de partida lista
+
+La tarjeta original del Archi muestra la barra de generación y, cuando la sala está lista, su servidor, enlace y tracker. El panel del hilo queda fijado. Discord mantiene los mensajes en orden cronológico: fijar el panel y actualizar la tarjeta inicial permite encontrar la información al entrar sin buscarla entre los mensajes recientes.
+
+Darwin publica **«está listo para jugar»** en el hilo cuando dispone de la dirección y el puerto de conexión, tanto al generar automáticamente como al usar `/seed host`. El aviso es público y no menciona automáticamente a todos. Si la sala tarda en arrancar, el monitor comprueba la dirección y avisa cuando aparece el puerto.
 
 ## Permisos de Discord recomendados
 

@@ -48,6 +48,7 @@ class InputRecord:
 
 class SessionStore:
     SCHEMA = 4
+    MAX_REMOVED_ATTACHMENT_IDS = 32768
 
     def __init__(self, config: Config):
         self.config = config
@@ -594,6 +595,10 @@ class SessionStore:
     ) -> str:
         async with self.lock(key):
             data = self.load(key)
+            self._ensure_session_active(key)
+            if (self._positive_id(source_attachment_id) in self._suppressed_attachment_ids(data)
+                    or self._positive_id(source_message_id) in self._suppressed_message_ids(data)):
+                raise StateError("Este adjunto fue retirado de la sesión. Vuelve a subirlo en otro mensaje si quieres añadirlo.")
             current_docs = sum(int(m.get("document_count", 1)) for m in data["yamls"].values() if isinstance(m, dict))
             if current_docs + int(document_count) > self.config.max_players:
                 raise StateError(f"La sesión superaría el máximo de {self.config.max_players} slots YAML.")
@@ -636,6 +641,10 @@ class SessionStore:
     ) -> str:
         async with self.lock(key):
             data = self.load(key)
+            self._ensure_session_active(key)
+            if (self._positive_id(source_attachment_id) in self._suppressed_attachment_ids(data)
+                    or self._positive_id(source_message_id) in self._suppressed_message_ids(data)):
+                raise StateError("Este adjunto fue retirado de la sesión. Vuelve a subirlo en otro mensaje si quieres añadirlo.")
             if len(data["apworlds"]) >= self.config.max_apworlds:
                 raise StateError(f"La sesión ya alcanzó el máximo de {self.config.max_apworlds} APWorlds.")
             for meta in data["apworlds"].values():
@@ -734,106 +743,248 @@ class SessionStore:
         except FileNotFoundError:
             pass
 
-    async def remove_input(self, key: str, kind: str, filename: str, *, requester_id: int | None = None, organizer: bool = False) -> bool:
-        bucket = "yamls" if kind == "yaml" else "apworlds"
-        directory = self.players_dir(key) if kind == "yaml" else self.apworlds_dir(key)
+    @staticmethod
+    def _positive_id(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            result = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return result if result > 0 else None
+
+    @classmethod
+    def _suppressed_attachment_ids(cls, data: dict[str, Any]) -> set[int]:
+        values = data.get("ui", {}).get("removed_attachment_ids", [])
+        if not isinstance(values, list):
+            return set()
+        return {parsed for value in values if (parsed := cls._positive_id(value)) is not None}
+
+    def suppressed_attachment_ids(self, key: str) -> set[int]:
+        """Attachments explicitly removed from this session must not return via history."""
+        return self._suppressed_attachment_ids(self.load(key))
+
+    @classmethod
+    def _suppressed_message_ids(cls, data: dict[str, Any]) -> set[int]:
+        values = data.get("ui", {}).get("removed_message_ids", [])
+        if not isinstance(values, list):
+            return set()
+        return {parsed for value in values if (parsed := cls._positive_id(value)) is not None}
+
+    def suppressed_message_ids(self, key: str) -> set[int]:
+        """Deleted source messages also cover attachments still downloading at deletion."""
+        return self._suppressed_message_ids(self.load(key))
+
+    async def remember_deleted_messages(self, key: str, message_ids: set[int]) -> None:
+        """Serialize tombstones with ingestion before removing a Discord message's files."""
+        parsed_ids = {self._positive_id(value) for value in message_ids}
+        if None in parsed_ids:
+            raise StateError("El identificador del mensaje eliminado no es válido.")
         async with self.lock(key):
+            if not self._removal_session_exists(key):
+                return
+            data = self.load(key)
+            previous = self._suppressed_message_ids(data)
+            suppressed = previous | parsed_ids
+            if len(suppressed) > self.MAX_REMOVED_ATTACHMENT_IDS:
+                raise StateError("Esta sesión tiene demasiados mensajes retirados; crea otra sesión antes de quitar más archivos.")
+            if suppressed != previous:
+                data["ui"]["removed_message_ids"] = sorted(suppressed)
+                self.save(key, data)
+
+    def _removal_session_exists(self, key: str) -> bool:
+        if not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None:
+            raise StateError("La clave de la sesión no es válida para quitar archivos.")
+        self._ensure_session_active(key)
+        for path in (self.config.data_dir, self.sessions_dir, self.session_dir(key),
+                     self.state_path(key), self.state_path(key).with_suffix(".tmp")):
+            if path.is_symlink() or path.is_junction():
+                raise StateError("No se pueden quitar archivos de una sesión que contiene enlaces.")
+        return self.state_path(key).is_file()
+
+    def _input_removal_path(self, key: str, kind: str, filename: str) -> Path:
+        if kind not in {"yaml", "apworld"}:
+            raise StateError("El tipo de archivo debe ser YAML o APWorld.")
+        if (not isinstance(filename, str) or not filename or filename in {".", ".."}
+                or any(char in filename for char in ("/", "\\", ":", "\x00"))):
+            raise StateError("El nombre del archivo no es válido para quitarlo.")
+        directory = self.session_dir(key) / ("Players" if kind == "yaml" else "APWorlds")
+        candidate = directory / filename
+        if (directory.is_symlink() or directory.is_junction()
+                or candidate.is_symlink() or candidate.is_junction()):
+            raise StateError("No se puede quitar un archivo cuya ruta sea un enlace.")
+        if directory.exists() and not directory.is_dir():
+            raise StateError("La carpeta de archivos de la sesión no es válida.")
+        if candidate.exists() and not candidate.is_file():
+            raise StateError("La ruta del archivo guardado no es un archivo normal.")
+        if candidate.parent.resolve() != directory.resolve():
+            raise StateError("El archivo está fuera de la carpeta de la sesión.")
+        return candidate
+
+    def _forget_input_feedback(self, data: dict[str, Any], kind: str, filename: str, meta: Any) -> None:
+        ui = data["ui"]
+        suppressed = self._suppressed_attachment_ids(data)
+        affected_messages: set[int] = set()
+        if isinstance(meta, dict):
+            if (attachment_id := self._positive_id(meta.get("source_attachment_id"))) is not None:
+                suppressed.add(attachment_id)
+            if (message_id := self._positive_id(meta.get("source_message_id"))) is not None:
+                affected_messages.add(message_id)
+        aliases = ui.get("attachment_check_aliases", {})
+        if isinstance(aliases, dict):
+            aliases = dict(aliases)
+            for attachment_id, alias in list(aliases.items()):
+                if (isinstance(alias, dict) and alias.get("kind") == kind
+                        and alias.get("filename") == filename):
+                    if (parsed := self._positive_id(attachment_id)) is not None:
+                        suppressed.add(parsed)
+                    if (parsed := self._positive_id(alias.get("message_id"))) is not None:
+                        affected_messages.add(parsed)
+                    aliases.pop(attachment_id, None)
+            ui["attachment_check_aliases"] = aliases
+        # Never drop old tombstones to make room: doing so could silently restore
+        # a removed input during the next history scan. This covers many years of
+        # normal sessions; an exhausted session reports an error before deletion.
+        if len(suppressed) > self.MAX_REMOVED_ATTACHMENT_IDS:
+            raise StateError("Esta sesión tiene demasiados adjuntos retirados; crea otra sesión antes de quitar más archivos.")
+        if suppressed:
+            ui["removed_attachment_ids"] = sorted(suppressed)
+        active_messages = {
+            parsed
+            for bucket in ("yamls", "apworlds")
+            for record in data[bucket].values()
+            if isinstance(record, dict)
+            if (parsed := self._positive_id(record.get("source_message_id"))) is not None
+        }
+        if isinstance(aliases, dict):
+            active_messages.update(
+                parsed for alias in aliases.values() if isinstance(alias, dict)
+                if (parsed := self._positive_id(alias.get("message_id"))) is not None
+            )
+        retries = ui.get("attachment_check_retry_message_ids")
+        if isinstance(retries, list):
+            ui["attachment_check_retry_message_ids"] = [
+                value for value in retries
+                if self._positive_id(value) not in affected_messages - active_messages
+            ]
+
+    def _remove_input_records(self, key: str, data: dict[str, Any], selected: list[tuple[str, str]]) -> tuple[int, int]:
+        """Called with the session lock held; commit each successful unlink.
+
+        Preflight every path and the complete tombstone set first. If Windows
+        locks a later file, earlier removals stay recorded and a retry can finish
+        the rest, without reporting the failed file as removed.
+        """
+        paths = {(kind, filename): self._input_removal_path(key, kind, filename)
+                 for kind, filename in selected}
+        preview = copy.deepcopy(data)
+        for kind, filename in selected:
+            bucket = "yamls" if kind == "yaml" else "apworlds"
+            meta = preview[bucket].pop(filename, None)
+            self._forget_input_feedback(preview, kind, filename, meta)
+        removed_y = removed_a = 0
+        for kind, filename in selected:
+            bucket = "yamls" if kind == "yaml" else "apworlds"
+            candidate = paths[kind, filename]
+            next_data = copy.deepcopy(data)
+            meta = next_data[bucket].pop(filename, None)
+            self._forget_input_feedback(next_data, kind, filename, meta)
+            if kind == "yaml":
+                self._rebuild_slot_owners(next_data)
+            self._invalidate_generation_data(next_data)
+            # A same-directory rename is cheap even for very large APWorlds.
+            # Keep the bytes recoverable until the new state is safely written.
+            staged = candidate.with_name(f".darwin-remove-{uuid.uuid4().hex}.tmp")
+            moved = committed = False
+            try:
+                if candidate.exists():
+                    if staged.exists() or staged.is_symlink() or staged.is_junction():
+                        raise OSError("El archivo temporal de retirada ya existe.")
+                    candidate.replace(staged)
+                    moved = True
+                self.save(key, next_data)
+                committed = True
+                if moved:
+                    staged.unlink()
+            except (OSError, ValueError, StateError) as exc:
+                try:
+                    if moved:
+                        if candidate.exists() or candidate.is_symlink() or candidate.is_junction():
+                            raise OSError("No se puede restaurar sobre otro archivo.")
+                        staged.replace(candidate)
+                    if committed:
+                        self.save(key, data)
+                except (OSError, ValueError, StateError) as rollback_error:
+                    raise StateError(
+                        f"No pude completar ni revertir la retirada de `{filename}`. "
+                        "Los archivos se han conservado; revisa los permisos de la carpeta y vuelve a intentarlo."
+                    ) from rollback_error
+                raise StateError(f"No pude quitar `{filename}` por un error de disco o porque está bloqueado. Actualiza la lista y vuelve a intentarlo.") from exc
+            data = next_data
+            if kind == "yaml":
+                removed_y += 1
+            else:
+                removed_a += 1
+        return removed_y, removed_a
+
+    async def remove_input(self, key: str, kind: str, filename: str, *, requester_id: int | None = None, organizer: bool = False, expected_sha256: str | None = None) -> bool:
+        if kind not in {"yaml", "apworld"}:
+            raise StateError("El tipo de archivo debe ser YAML o APWorld.")
+        async with self.lock(key):
+            if not self._removal_session_exists(key):
+                return False
+            self._input_removal_path(key, kind, filename)
+            bucket = "yamls" if kind == "yaml" else "apworlds"
             data = self.load(key)
             meta = data[bucket].get(filename)
             if not isinstance(meta, dict):
                 return False
+            if expected_sha256 is not None and meta.get("sha256") != expected_sha256:
+                raise StateError("El archivo cambió desde que lo seleccionaste. Actualiza la lista y vuelve a intentarlo.")
             uploader = meta.get("uploader_id")
             logical_owner_uid = None
             logical_owner_id = str(meta.get("owner_id") or "").strip()
             if logical_owner_id:
                 player = data.get("players", {}).get(logical_owner_id)
                 if isinstance(player, dict):
-                    try:
-                        logical_owner_uid = int(player.get("discord_user_id")) if player.get("discord_user_id") is not None else None
-                    except (TypeError, ValueError):
-                        logical_owner_uid = None
+                    logical_owner_uid = self._positive_id(player.get("discord_user_id"))
             if not organizer and requester_id is not None:
-                allowed_ids: set[int] = set()
-                try:
-                    if uploader is not None:
-                        allowed_ids.add(int(uploader))
-                except (TypeError, ValueError):
-                    pass
-                if logical_owner_uid is not None:
-                    allowed_ids.add(logical_owner_uid)
+                allowed_ids = {value for value in (self._positive_id(uploader), logical_owner_uid)
+                               if value is not None}
                 if int(requester_id) not in allowed_ids:
                     raise StateError("Solo quien subió el archivo, su propietario asignado o el organizador puede quitarlo.")
-            data[bucket].pop(filename, None)
-            if kind == "yaml":
-                self._rebuild_slot_owners(data)
-            self._invalidate_generation_data(data)
-            self.save(key, data)
-            try:
-                (directory / filename).unlink()
-            except FileNotFoundError:
-                pass
+            self._remove_input_records(key, data, [(kind, filename)])
             return True
 
     async def clear_inputs(self, key: str, *, requester_id: int, organizer: bool) -> tuple[int, int]:
         async with self.lock(key):
+            if not self._removal_session_exists(key):
+                return 0, 0
             data = self.load(key)
-            ry: list[str] = []
-            ra: list[str] = []
-            for fn, meta in list(data["yamls"].items()):
-                if organizer or not isinstance(meta, dict) or self._record_belongs_to_user(data, meta, requester_id):
-                    ry.append(fn)
-                    data["yamls"].pop(fn, None)
-            for fn, meta in list(data["apworlds"].items()):
-                if organizer or not isinstance(meta, dict) or self._record_belongs_to_user(data, meta, requester_id):
-                    ra.append(fn)
-                    data["apworlds"].pop(fn, None)
-            self._rebuild_slot_owners(data)
-            self._invalidate_generation_data(data)
-            self.save(key, data)
-            for fn in ry:
-                try: (self.players_dir(key) / fn).unlink()
-                except FileNotFoundError: pass
-            for fn in ra:
-                try: (self.apworlds_dir(key) / fn).unlink()
-                except FileNotFoundError: pass
-            return len(ry), len(ra)
+            selected = [
+                (kind, filename)
+                for bucket, kind in (("yamls", "yaml"), ("apworlds", "apworld"))
+                for filename, meta in data[bucket].items()
+                if organizer or (isinstance(meta, dict) and self._record_belongs_to_user(data, meta, requester_id))
+            ]
+            return self._remove_input_records(key, data, selected)
 
     async def remove_by_message(self, key: str, message_id: int, keep_attachment_ids: set[int] | None = None) -> tuple[int, int]:
         async with self.lock(key):
+            if not self._removal_session_exists(key):
+                return 0, 0
             data = self.load(key)
-            removed_y: list[str] = []
-            removed_a: list[str] = []
-            for bucket, removed in (("yamls", removed_y), ("apworlds", removed_a)):
-                for fn, meta in list(data[bucket].items()):
+            selected = []
+            for bucket, kind in (("yamls", "yaml"), ("apworlds", "apworld")):
+                for filename, meta in data[bucket].items():
                     if not isinstance(meta, dict):
                         continue
-                    try:
-                        linked = int(meta.get("source_message_id")) == int(message_id)
-                    except (TypeError, ValueError):
-                        linked = False
-                    if not linked:
+                    if self._positive_id(meta.get("source_message_id")) != int(message_id):
                         continue
-                    if keep_attachment_ids is not None:
-                        try:
-                            aid = int(meta.get("source_attachment_id"))
-                        except (TypeError, ValueError):
-                            aid = -1
-                        if aid in keep_attachment_ids:
-                            continue
-                    data[bucket].pop(fn, None)
-                    removed.append(fn)
-            if not removed_y and not removed_a:
-                return 0, 0
-            self._rebuild_slot_owners(data)
-            self._invalidate_generation_data(data)
-            self.save(key, data)
-            for fn in removed_y:
-                try: (self.players_dir(key) / fn).unlink()
-                except FileNotFoundError: pass
-            for fn in removed_a:
-                try: (self.apworlds_dir(key) / fn).unlink()
-                except FileNotFoundError: pass
-            return len(removed_y), len(removed_a)
+                    if keep_attachment_ids is not None and self._positive_id(meta.get("source_attachment_id")) in keep_attachment_ids:
+                        continue
+                    selected.append((kind, filename))
+            return self._remove_input_records(key, data, selected)
 
     def _record_belongs_to_user(self, data: dict[str, Any], meta: dict[str, Any], user_id: int) -> bool:
         uid = int(user_id)

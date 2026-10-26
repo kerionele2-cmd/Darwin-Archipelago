@@ -1,0 +1,29 @@
+ACTUALIZACIÓN DARWIN 1.3 — PANEL, ARCHIVOS Y AVISO DE PARTIDA LISTA
+
+1. Pulsa APAGAR y cierra el panel antes de reemplazar archivos.
+2. Extrae mejoras_panel_sesiones.zip.
+3. Copia la carpeta Darwin del ZIP donde tienes INICIAR.bat. Combínala con la
+   carpeta Darwin existente y acepta reemplazar los archivos indicados.
+   No borres la carpeta Darwin anterior: contiene tu configuración y partidas.
+4. Abre INICIAR.bat y pulsa ENCENDER.
+
+Si usas la instalación antigua con los archivos sueltos, copia el contenido de
+Darwin del ZIP junto a tu bot.py y reemplaza esos archivos.
+
+Este ZIP no incluye data, .env, ROMs, entornos ni permisos de propietario de salas.
+Tu configuración y partidas existentes se conservan al combinar las carpetas.
+
+NOVEDADES
+- Aviso público cuando la sala tiene dirección y puerto para jugar.
+- Progreso en la tarjeta inicial del Archi y panel del hilo fijado.
+- Borrar el mensaje del YAML/APWorld dentro del hilo retira sus archivos del bot.
+- Botones para eliminar archivos o sesiones desde la pestaña Sesiones.
+- CMD / Consola con salida del bot y generador en directo, copiar y guardar.
+
+Para usar los botones de eliminación, Darwin debe estar encendido. Si quieres
+eliminar un archivo durante la generación, detén la generación primero.
+Eliminar una sesión detiene sus tareas y borra sus datos locales. El hilo y la
+sala alojada se conservan; Darwin deja de gestionar esa partida.
+
+Discord mantiene el orden de los mensajes. La tarjeta inicial se actualiza y
+el panel se fija: el bot necesita permiso para fijar mensajes en el hilo.

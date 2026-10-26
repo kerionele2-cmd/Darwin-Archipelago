@@ -35,6 +35,7 @@ from status_panel import HEARTBEAT_SECONDS, StatusPanel, foreign_instance_alive,
 from storage import SessionStore, StateError
 from runtime_common import builtin_game_index, missing_archipelago_runtime_files
 from readiness import analyze_inputs, apworld_label
+from session_actions import claim_actions, finish_action
 
 
 ROOT = Path(__file__).resolve().parent
@@ -97,6 +98,8 @@ pending_release_actors: dict[tuple[str, str], tuple[int, float]] = {}
 recent_goals: dict[tuple[str, str], float] = {}
 _cleaning_sessions: set[str] = set()
 _pending_session_cleanup: dict[str, str] = {}
+_ingesting_messages: dict[tuple[str, int], int] = {}
+_message_removal_locks: dict[str, asyncio.Lock] = {}
 _ready_once = False
 
 
@@ -331,7 +334,15 @@ def _truncate(lines: list[str], limit: int = 950, empty: str = "*Ninguno.*") -> 
     return "\n".join(out)
 
 
-def event_embed(event: dict[str, Any]) -> discord.Embed:
+_event_generation_progress: dict[str, tuple[int, str]] = {}
+
+
+def _progress_bar(percent: int) -> str:
+    filled = round(max(0, min(100, percent)) / 5)
+    return "█" * filled + "░" * (20 - filled)
+
+
+def event_embed(event: dict[str, Any], *, key: str | None = None) -> discord.Embed:
     start = int(event["start_unix"])
     participants = [int(x) for x in event.get("participants", [])]
     capacity = event.get("capacity")
@@ -341,6 +352,30 @@ def event_embed(event: dict[str, Any]) -> discord.Embed:
         description="Partida organizada con **Darwin Archipelago**. Pulsa **Participar** para apuntarte y entrar al hilo.",
         color=discord.Color.blurple(),
     )
+    # This is the original message that created the thread. Keep progress and
+    # the final connection details here, above the conversation, rather than
+    # posting another progress message after all the uploaded files.
+    if key is not None:
+        progress = _event_generation_progress.get(key)
+        room = webhost.load_room(key)
+        if progress is not None:
+            percent, label = progress
+            embed.add_field(
+                name="⚙️ Generando Archipelago",
+                value=f"`{_progress_bar(percent)}` **{percent}%**\n{label}",
+                inline=False,
+            )
+            embed.color = discord.Color.gold()
+        elif room is not None:
+            title = "✅ Listo para jugar" if room.address else "⏳ La sala está iniciando"
+            details = f"[Abrir sala oficial]({room.room_url})"
+            if room.address:
+                details = f"🖥️ `{room.address}`\n" + details
+            tracker = store.ui(key).get("tracker_url")
+            if tracker:
+                details += f" · [Tracker]({tracker})"
+            embed.add_field(name=title, value=details, inline=False)
+            embed.color = discord.Color.green() if room.address else discord.Color.gold()
     embed.add_field(name="🕒 Inicio", value=f"<t:{start}:F>\n<t:{start}:R>", inline=False)
     embed.add_field(name="⏱️ Duración", value=format_duration(int(event["duration_minutes"])), inline=True)
     embed.add_field(name="🌍 Zona horaria", value=str(event.get("timezone", "UTC")), inline=True)
@@ -359,9 +394,10 @@ def session_embed(key: str) -> discord.Embed:
     ui = store.ui(key)
     if room:
         embed = discord.Embed(
-            title=f"✅ {event.get('name', 'Archipelago')} · sala generada",
+            title=(f"✅ {event.get('name', 'Archipelago')} · sala generada" if room.address
+                   else f"⏳ {event.get('name', 'Archipelago')} · sala iniciando"),
             description="La seed fue generada localmente con **Archipelago 0.6.8** y alojada en la sala oficial.\n\n" + SPONSOR,
-            color=discord.Color.green(),
+            color=discord.Color.green() if room.address else discord.Color.gold(),
         )
         embed.add_field(name="🖥️ Servidor", value=f"`{room.address or 'iniciando…'}`", inline=False)
         embed.add_field(name="🌐 Sala oficial", value=f"[Abrir sala]({room.room_url})", inline=True)
@@ -374,7 +410,7 @@ def session_embed(key: str) -> discord.Embed:
         description=(
             "Adjunta o reenvía `.yaml` y `.apworld` en este hilo. Darwin los detecta automáticamente. "
             "Los archivos reenviados quedan **sin asignar** para que indiques a qué jugador pertenecen. "
-            "Una vez cargados, Darwin conserva su propia copia aunque el mensaje original sea borrado.\n"
+            "Si borras el mensaje de un YAML o APWorld de este hilo, Darwin también lo quita de la sesión.\n"
             "Para archivos grandes usa `/seed import-url`, `/apworld import-url` o `data/imports/` con `import-local`."
         ),
         color=discord.Color.orange(),
@@ -391,8 +427,7 @@ def session_embed(key: str) -> discord.Embed:
 def progress_embed(key: str, percent: int, label: str) -> discord.Embed:
     event = store.event(key) or {}
     p = max(0, min(100, int(percent)))
-    filled = round(p / 5)
-    bar = "█" * filled + "░" * (20 - filled)
+    bar = _progress_bar(p)
     return discord.Embed(
         title=f"⚙️ Generando · {event.get('name', 'Archipelago')}",
         description=f"`{bar}` **{p}%**\n{label}\n\nArchipelago 0.6.8 está generando la seed sin modificar la lógica de tus worlds.",
@@ -440,7 +475,7 @@ async def refresh_event_card(thread: discord.Thread, key: str) -> None:
         msg = await parent.fetch_message(int(message_id)) if message_id else None
         if msg is None:
             return
-        await msg.edit(embed=event_embed(event), view=EventParticipationView(), allowed_mentions=discord.AllowedMentions.none())
+        await msg.edit(embed=event_embed(event, key=key), view=EventParticipationView(), allowed_mentions=discord.AllowedMentions.none())
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
         log.exception("No pude actualizar la tarjeta de evento %s", key)
 
@@ -450,7 +485,9 @@ async def get_or_create_panel(thread: discord.Thread, key: str) -> discord.Messa
     mid = ui.get("panel_message_id")
     if mid:
         try:
-            return await thread.fetch_message(int(mid))
+            msg = await thread.fetch_message(int(mid))
+            await pin_session_panel(msg)
+            return msg
         except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
             pass
     room = webhost.load_room(key)
@@ -459,9 +496,47 @@ async def get_or_create_panel(thread: discord.Thread, key: str) -> discord.Messa
     view: discord.ui.View | None = None if room else SessionView(can_generate=ready)
     msg = await thread.send(embed=session_embed(key), view=view, allowed_mentions=discord.AllowedMentions.none())
     store.set_ui(key, panel_message_id=msg.id)
-    try: await msg.pin(reason="Panel de Darwin Archipelago")
-    except discord.HTTPException: pass
+    await pin_session_panel(msg)
     return msg
+
+
+async def pin_session_panel(message: discord.Message) -> None:
+    if message.pinned is True:
+        return
+    try:
+        await message.pin(reason="Progreso y sala de Darwin Archipelago")
+    except discord.HTTPException:
+        log.warning("No pude fijar el panel de la partida. Revisa el permiso para fijar mensajes en el hilo.")
+
+
+async def announce_room_ready(thread: discord.Thread, key: str) -> bool:
+    """Publish one public notification per hosted room, only once it has a port."""
+    async with store.lock(key):
+        if not store.exists(key) or store.is_deleted(key):
+            return False
+        room = webhost.load_room(key)
+        if room is None or not room.address:
+            return False
+        if store.ui(key).get("ready_room_url") == room.room_url:
+            return False
+        event = store.event(key) or {}
+        heading = f"🎮 **¡{discord.utils.escape_markdown(str(event.get('name', 'Archipelago')))} está listo para jugar!**"
+        store.set_ui(key, pending_ready_room_url=room.room_url)
+        try:
+            message = await thread.send(
+                heading, embed=session_embed(key),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            log.warning("No pude publicar el aviso de partida lista de %s; se reintentará.", key)
+            return False
+        current_room = webhost.load_room(key)
+        if (store.is_deleted(key) or not store.exists(key) or current_room is None
+                or current_room.room_url != room.room_url):
+            return False
+        store.set_ui(key, ready_room_url=room.room_url, ready_message_id=message.id,
+                     pending_ready_room_url=None)
+        return True
 
 
 async def refresh_panel(thread: discord.Thread, key: str) -> None:
@@ -474,6 +549,7 @@ async def refresh_panel(thread: discord.Thread, key: str) -> None:
         await msg.edit(embed=session_embed(key), view=view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
         log.exception("No pude refrescar panel %s", key)
+    await refresh_event_card(thread, key)
 
 
 async def apply_room_settings(key: str) -> None:
@@ -487,6 +563,61 @@ async def apply_room_settings(key: str) -> None:
     )
     for cmd in commands_to_send:
         await webhost.send_room_command(key, cmd)
+
+
+async def apply_hosted_room_settings(thread: discord.Thread, key: str) -> None:
+    """A usable room remains usable if an optional console setting is rejected."""
+    try:
+        await apply_room_settings(key)
+    except WebHostError as exc:
+        log.warning("La sala de %s está creada, pero no pude aplicar todas sus opciones: %s", key, exc)
+        try:
+            await thread.send(
+                "⚠️ La sala está lista, pero no pude aplicar todas las opciones de la sala "
+                "(hint/release/collect/remaining). Revisa su configuración antes de jugar.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            log.warning("No pude publicar el aviso sobre las opciones de %s.", key)
+
+
+async def upload_room_or_wait(key: str, archive: Path):
+    """Keep a newly created room when the WebHost times out assigning its port."""
+    previous = webhost.load_room(key)
+    try:
+        return await webhost.upload_and_create_room(key, archive)
+    except WebHostError:
+        room = webhost.load_room(key)
+        if (room is None or room.address or (previous is not None
+                and room.room_url == previous.room_url and room.created_at == previous.created_at)):
+            raise
+        # upload_and_create_room saves the new room before polling its startup.
+        # Returning that saved pending room keeps the monitor alive; never upload
+        # or create another room as a retry of this startup timeout.
+        log.info("Sala creada para %s; esperando a que Archipelago publique el puerto.", key)
+        return room
+
+
+async def prepare_hosted_room(thread: discord.Thread, key: str, room) -> None:
+    ensure_room_monitor(thread, key)
+    if room.address:
+        await apply_hosted_room_settings(thread, key)
+        return
+    store.set_ui(key, pending_room_settings_url=room.room_url)
+    if store.ui(key).get("starting_room_url") == room.room_url:
+        return
+    try:
+        await thread.send(
+            "⏳ **La sala fue creada y está esperando un puerto.** "
+            "Darwin avisará aquí cuando esté lista para jugar.\n"
+            f"[Abrir sala oficial]({room.room_url})",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        log.warning("No pude publicar el aviso de inicio de la sala de %s.", key)
+        return
+    if store.exists(key) and not store.is_deleted(key):
+        store.set_ui(key, starting_room_url=room.room_url)
 
 
 async def invalidate_remote_room(key: str) -> None:
@@ -593,17 +724,26 @@ async def add_apworld_bytes(
 
 
 async def reconcile_linked_uploads(thread: discord.Thread, key: str) -> tuple[int, int]:
-    """Keep already-imported inputs independent from their Discord messages.
+    """Reconcile deletions missed offline, requiring Discord's Unknown Message.
 
-    Darwin copies every accepted YAML/APWorld into the session directory when it is
-    ingested. A forwarded message can later lose its original snapshot (or the source
-    message can be deleted) even though Darwin still has a perfectly valid local copy.
-    Generation must therefore trust the stored copy instead of deleting it because the
-    Discord source is no longer available.
-
-    Inputs are removed only through Darwin's explicit remove/clear controls.
+    Only the message posted in this session is authoritative. A disappearing
+    forwarded snapshot, missing permissions or a network failure preserves files.
     """
-    return 0, 0
+    deleted = set()
+    message_ids = {record.source_message_id for record in
+                   (*store.yaml_records(key), *store.apworld_records(key))
+                   if record.source_message_id is not None}
+    for message_id in sorted(message_ids):
+        try:
+            await thread.fetch_message(message_id)
+        except discord.NotFound as exc:
+            if exc.code == 10008:
+                deleted.add(message_id)
+        except discord.Forbidden:
+            break
+        except discord.HTTPException:
+            continue
+    return await remove_linked_message_inputs(thread, key, deleted, notify=False)
 
 
 class EventParticipationView(discord.ui.View):
@@ -629,6 +769,8 @@ class EventParticipationView(discord.ui.View):
         key = session_key_from_thread(thread)
         await interaction.response.defer(ephemeral=True)
         try:
+            if not store.exists(key) or store.is_deleted(key) or key in _cleaning_sessions:
+                raise StateError("Esta partida ya no se gestiona desde Darwin.")
             if webhost.load_room(key):
                 raise StateError("La sala ya fue generada; la lista de participantes está cerrada para esta seed.")
             added = await store.add_participant(key, interaction.user.id)
@@ -658,6 +800,8 @@ class EventParticipationView(discord.ui.View):
         key = session_key_from_thread(thread)
         await interaction.response.defer(ephemeral=True)
         try:
+            if not store.exists(key) or store.is_deleted(key) or key in _cleaning_sessions:
+                raise StateError("Esta partida ya no se gestiona desde Darwin.")
             if webhost.load_room(key):
                 raise StateError("La sala ya fue generada. Un slot no puede quitarse de una seed ya creada.")
             removed = await store.remove_participant(key, interaction.user.id)
@@ -1022,7 +1166,7 @@ class CreateEventModal(discord.ui.Modal):
                 name=getattr(interaction.user, "display_name", interaction.user.name),
                 required_yaml=True,
             )
-            await starter.edit(embed=event_embed(event), view=EventParticipationView())
+            await starter.edit(embed=event_embed(event, key=key), view=EventParticipationView())
             try: await thread.add_user(interaction.user)
             except discord.HTTPException: pass
             await get_or_create_panel(thread, key)
@@ -1303,14 +1447,16 @@ class GenerationProgressView(discord.ui.View):
 
 
 class ProgressController:
-    def __init__(self, message: discord.Message, key: str):
+    def __init__(self, message: discord.Message, key: str, thread: discord.Thread | None = None):
         self.message, self.key = message, key
+        self.thread = thread
         self.percent = 3
         self.label = "Iniciando"
         self.done = False
         self.last_sent_percent = -1
         self.last_sent_label = None
         self.view = GenerationProgressView(key)
+        _event_generation_progress[key] = (self.percent, self.label)
         self.task = asyncio.create_task(self._worker())
 
     async def set(self, percent: int, label: str):
@@ -1318,8 +1464,11 @@ class ProgressController:
         # infles de forma artificial: en multis grandes una fase puede durar
         # horas y mostrar 92% cuando Generate.py sigue en la fase principal es
         # engañoso.
-        self.percent = max(self.percent, min(100, percent))
+        # Generation's own 100% is followed by upload and room startup. Keep
+        # those stages visibly pending until connection details are available.
+        self.percent = max(self.percent, min(99, percent))
         self.label = label
+        _event_generation_progress[self.key] = (self.percent, self.label)
 
     async def _worker(self):
         while not self.done:
@@ -1332,33 +1481,49 @@ class ProgressController:
                     await self.message.edit(embed=progress_embed(self.key, displayed, self.label), view=self.view)
                 except discord.HTTPException:
                     pass
+                if self.thread is not None:
+                    await refresh_event_card(self.thread, self.key)
                 self.last_sent_percent = displayed
                 self.last_sent_label = self.label
             await asyncio.sleep(4.5)
 
     async def finish(self):
+        if self.done:
+            return
         self.done = True
+        _event_generation_progress.pop(self.key, None)
         self.task.cancel()
         try:
             await self.task
         except asyncio.CancelledError:
             pass
+        if self.thread is not None and store.exists(self.key) and not store.is_deleted(self.key):
+            await refresh_event_card(self.thread, self.key)
 
 
 _generation_starting: set[str] = set()
+_generation_tasks: dict[str, asyncio.Task] = {}
 
 
 async def run_generation(thread: discord.Thread, key: str, *, panel: discord.Message | None, interaction: discord.Interaction | None, race: bool=False, spoiler: bool=True, seed: int | None=None):
     # engine.is_generating() solo es True cuando engine.generate() ya arrancó; esta marca cubre la
     # ventana previa (reconciliar, crear panel...) en la que un doble clic pasaba la guarda.
+    if key in _cleaning_sessions or store.is_deleted(key) or not store.exists(key):
+        if interaction: await interaction.followup.send("❌ La sesión se está eliminando o ya no existe.", ephemeral=True)
+        return
     if key in _generation_starting or engine.is_generating(key):
         if interaction: await interaction.followup.send("⏳ Ya hay una generación en curso en este Archi.", ephemeral=True)
         return
     _generation_starting.add(key)
+    task = asyncio.current_task()
+    if task is not None:
+        _generation_tasks[key] = task
     try:
         await _run_generation(thread, key, panel=panel, interaction=interaction, race=race, spoiler=spoiler, seed=seed)
     finally:
         _generation_starting.discard(key)
+        if _generation_tasks.get(key) is task:
+            _generation_tasks.pop(key, None)
 
 
 async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Message | None, interaction: discord.Interaction | None, race: bool=False, spoiler: bool=True, seed: int | None=None):
@@ -1381,7 +1546,7 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
             )
         return
     panel = panel or await get_or_create_panel(thread, key)
-    pc = ProgressController(panel, key)
+    pc = ProgressController(panel, key, thread)
     async def progress(p: int, label: str): await pc.set(p, label)
     try:
         result = await engine.generate(key, race=race, spoiler=spoiler, seed=seed, progress=progress)
@@ -1389,8 +1554,8 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
         room = None
         tracker = None
         if config.archipelago_auto_host:
-            room = await webhost.upload_and_create_room(key, result.archive)
-            await apply_room_settings(key)
+            room = await upload_room_or_wait(key, result.archive)
+            await prepare_hosted_room(thread, key, room)
             try: tracker = await webhost.get_tracker_url(key)
             except WebHostError as exc: log.warning("Tracker aún no disponible para %s: %s", key, exc)
         if tracker: store.set_ui(key, tracker_url=tracker)
@@ -1404,7 +1569,12 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
                 sent_count=0,
                 announced=False,
             )
-        await panel.edit(embed=session_embed(key), view=None if room else SessionView(can_generate=True), allowed_mentions=discord.AllowedMentions.none())
+        try:
+            await panel.edit(embed=session_embed(key), view=None if room else SessionView(can_generate=True), allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            # Deleting the old panel or denying its edit does not undo a seed or
+            # a hosted room. The starter card and public ready notice still work.
+            log.warning("La generación de %s terminó, pero no pude actualizar su panel.", key)
         if not result.hint_catalog_ready:
             log.warning("Hint catalog unavailable for %s: %s", key, result.hint_catalog_error)
             try:
@@ -1415,10 +1585,20 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
             except discord.HTTPException:
                 pass
         if room:
-            ensure_room_monitor(thread, key)
-            if interaction: await interaction.followup.send(f"✅ Generación completa en {result.elapsed_seconds:.1f}s · {result.attempts} intento(s).", ephemeral=True)
+            await announce_room_ready(thread, key)
+            if interaction:
+                text = (f"✅ Generación completa en {result.elapsed_seconds:.1f}s · {result.attempts} intento(s)."
+                        if room.address else "⏳ Seed generada y sala creada; esperando un puerto. Darwin avisará cuando esté lista.")
+                try:
+                    await interaction.followup.send(text, ephemeral=True)
+                except discord.HTTPException:
+                    log.warning("La generación de %s terminó, pero su interacción ya no está disponible.", key)
         else:
-            if interaction: await interaction.followup.send(f"✅ Seed local generada: `{result.archive.name}`. Usa `/seed host`.", ephemeral=True)
+            if interaction:
+                try:
+                    await interaction.followup.send(f"✅ Seed local generada: `{result.archive.name}`. Usa `/seed host`.", ephemeral=True)
+                except discord.HTTPException:
+                    log.warning("La seed local de %s está generada, pero su interacción ya no está disponible.", key)
     except GenerationCancelled as exc:
         await pc.finish()
         log.info("Generation cancelled by organizer for %s", key)
@@ -1460,6 +1640,10 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
         except discord.HTTPException: pass
         try: await thread.send("📎 Error inesperado completo:", file=discord.File(path, filename="generation_error.log"))
         except discord.HTTPException: pass
+    finally:
+        # Also clear the starter-card progress if session/file removal cancels
+        # the task while uploading or waiting for the room to acquire a port.
+        await pc.finish()
 
 
 async def _autocomplete_local(interaction: discord.Interaction, current: str, kind: str) -> list[app_commands.Choice[str]]:
@@ -1710,17 +1894,38 @@ async def seed_stop(interaction: discord.Interaction):
 
 
 async def host_existing(thread: discord.Thread,key:str)->tuple[Any,str|None]:
+    if key in _cleaning_sessions or store.is_deleted(key) or not store.exists(key):
+        raise StateError("La sesión se está eliminando o ya no existe.")
+    if key in _generation_starting or engine.is_generating(key):
+        raise StateError("Ya hay una generación o subida en curso en este Archi.")
     archive=store.generated_archive(key)
     if not archive: raise StateError("No hay un ZIP generado. Usa `/seed generate` primero.")
-    room=await webhost.upload_and_create_room(key,archive)
-    await apply_room_settings(key)
-    tracker=None
-    try: tracker=await webhost.get_tracker_url(key)
-    except WebHostError: pass
-    if tracker: store.set_ui(key,tracker_url=tracker)
-    await refresh_panel(thread,key)
-    ensure_room_monitor(thread,key)
-    return room,tracker
+    _generation_starting.add(key)
+    task = asyncio.current_task()
+    if task is not None:
+        _generation_tasks[key] = task
+    _event_generation_progress[key] = (98, "Subiendo a archipelago.gg e iniciando la sala")
+    try:
+        await refresh_event_card(thread, key)
+        room=await upload_room_or_wait(key,archive)
+        await prepare_hosted_room(thread,key,room)
+        tracker=None
+        try: tracker=await webhost.get_tracker_url(key)
+        except WebHostError: pass
+        if tracker: store.set_ui(key,tracker_url=tracker)
+        try:
+            await refresh_panel(thread,key)
+        except discord.HTTPException:
+            log.warning("La sala de %s está creada, pero no pude actualizar su panel.", key)
+        await announce_room_ready(thread,key)
+        return room,tracker
+    finally:
+        _event_generation_progress.pop(key, None)
+        _generation_starting.discard(key)
+        if _generation_tasks.get(key) is task:
+            _generation_tasks.pop(key, None)
+        if store.exists(key) and not store.is_deleted(key):
+            await refresh_event_card(thread, key)
 
 
 @seed_group.command(name="host", description="Sube el último ZIP generado y crea una sala oficial")
@@ -1729,7 +1934,11 @@ async def seed_host(interaction:discord.Interaction):
         thread,key=require_thread(interaction); require_organizer(key,interaction.user.id)
         await interaction.response.defer(ephemeral=True,thinking=True)
         room,tracker=await host_existing(thread,key)
-        await interaction.edit_original_response(content=f"✅ Sala: {room.room_url}"+(f"\nTracker: {tracker}" if tracker else ""))
+        text = f"✅ Sala: {room.room_url}" if room.address else f"⏳ Sala creada; esperando un puerto: {room.room_url}\nDarwin avisará cuando esté lista."
+        try:
+            await interaction.edit_original_response(content=text+(f"\nTracker: {tracker}" if tracker else ""))
+        except discord.HTTPException:
+            log.warning("La sala de %s está creada, pero su interacción ya no está disponible.", key)
     except (StateError,WebHostError) as exc:
         if interaction.response.is_done(): await interaction.edit_original_response(content=f"❌ {exc}")
         else: await interaction.response.send_message(f"❌ {exc}",ephemeral=True)
@@ -1948,6 +2157,216 @@ def _logged_slot(key:str,value:str)->str:
     return v
 
 
+async def _stop_generation_pipeline(key: str) -> bool:
+    """Stop generation cooperatively before cancelling a pending room upload.
+
+    In particular, don't cancel an asyncio.to_thread workspace copy and delete
+    the folder while that copy is still writing in its thread.
+    """
+    await engine.cancel(key)
+    for _ in range(100):
+        if not engine.is_generating(key):
+            break
+        await asyncio.sleep(0.1)
+    else:
+        return False
+    task = _generation_tasks.get(key)
+    if task is not None and task is not asyncio.current_task() and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return True
+
+
+async def _refresh_after_input_removal(thread: discord.Thread | None, key: str) -> None:
+    if thread is None or not store.exists(key) or store.is_deleted(key):
+        return
+    try:
+        await refresh_panel(thread, key)
+        await refresh_event_card(thread, key)
+    except Exception:
+        log.warning("Archivos retirados de %s; no pude actualizar sus mensajes", key)
+
+
+async def _clear_removed_input_checks(thread: discord.Thread | None, key: str, message_ids: set[int]) -> None:
+    if thread is None:
+        return
+    for message_id in sorted(message_ids):
+        try:
+            message = await thread.fetch_message(message_id)
+            await _sync_attachment_check(message, key, accepted=False)
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            log.warning("Archivo eliminado de %s; no pude quitar su marca ✅", key)
+
+
+async def remove_linked_message_inputs(
+    thread: discord.Thread | None, key: str, message_ids: set[int], *, notify: bool = True,
+) -> tuple[int, int]:
+    """A deletion inside the session thread removes that message's own inputs."""
+    async with _message_removal_locks.setdefault(key, asyncio.Lock()):
+        return await _remove_linked_message_inputs(thread, key, message_ids, notify=notify)
+
+
+async def _remove_linked_message_inputs(
+    thread: discord.Thread | None, key: str, message_ids: set[int], *, notify: bool,
+) -> tuple[int, int]:
+    if not message_ids or not store.exists(key) or store.is_deleted(key):
+        return 0, 0
+    for _ in range(100):
+        if key not in _cleaning_sessions:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise StateError("La sesión sigue ocupada; la retirada de archivos se reintentará al recuperarla.")
+    if not store.exists(key) or store.is_deleted(key):
+        return 0, 0
+    linked = [r for r in (*store.yaml_records(key), *store.apworld_records(key))
+              if r.source_message_id in message_ids]
+    inflight = {message_id for message_id in message_ids if (key, message_id) in _ingesting_messages}
+    if not linked and not inflight:
+        return 0, 0
+    removed_files = {(record.kind, record.filename) for record in linked}
+    alias_messages = {alias["message_id"] for alias in _attachment_check_aliases(key).values()
+                      if (alias["kind"], alias["filename"]) in removed_files}
+    _cleaning_sessions.add(key)
+    try:
+        # Save even when the first download has not yet produced an input record.
+        # add_yaml/add_apworld check this again while holding the session lock.
+        await store.remember_deleted_messages(key, message_ids)
+        if not await _stop_generation_pipeline(key):
+            raise StateError("La generación aún se está deteniendo. Vuelve a intentar la eliminación.")
+        removed_y = removed_a = 0
+        for message_id in sorted(message_ids):
+            ry, ra = await store.remove_by_message(key, message_id)
+            removed_y += ry
+            removed_a += ra
+        if removed_y or removed_a:
+            await invalidate_remote_room(key)
+    finally:
+        _cleaning_sessions.discard(key)
+    if removed_y or removed_a:
+        await _clear_removed_input_checks(thread, key, alias_messages - message_ids)
+        await _refresh_after_input_removal(thread, key)
+        if notify and thread is not None:
+            try:
+                await thread.send(
+                    f"🗑️ Mensaje eliminado: retiré **{removed_y} YAML / {removed_a} APWorld** de esta sesión. "
+                    "Si ya había una sala, esa partida sigue disponible en Archipelago; estos cambios se aplican a una nueva generación.",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                log.warning("No pude avisar de los archivos retirados de %s", key)
+    return removed_y, removed_a
+
+
+async def _panel_action_thread(key: str) -> discord.Thread | None:
+    try:
+        guild_id, channel_id = map(int, key.split("-", 1))
+        cached = bot.get_channel(channel_id)
+        if isinstance(cached, discord.Thread):
+            return cached
+        guild = bot.get_guild(guild_id)
+        if guild is None:
+            return None
+        thread = await guild.fetch_channel(channel_id)
+        return thread if isinstance(thread, discord.Thread) else None
+    except (discord.HTTPException, OSError, TypeError, ValueError):
+        return None
+
+
+async def apply_panel_action(request: dict) -> str:
+    """The bot, rather than a second store in Tk, owns all session mutations."""
+    key = request["key"]
+    if not store.exists(key) or store.is_deleted(key):
+        raise StateError("Esta sesión ya no existe. Actualiza la lista.")
+    if key in _cleaning_sessions:
+        raise StateError("La sesión ya se está modificando. Espera y vuelve a intentarlo.")
+    if request["action"] == "delete_session":
+        # Read identifiers first. Never refresh a removed session from default state.
+        ui, event = store.ui(key), store.event(key) or {}
+        thread = await _panel_action_thread(key)
+        deleted = await delete_local_session(key, reason="eliminada desde el panel")
+        if not deleted:
+            raise StateError("No se pudo eliminar la sesión; puede estar terminando una tarea. Actualiza y vuelve a intentarlo.")
+        if thread is not None:
+            for message_id in (ui.get("panel_message_id"),):
+                if message_id:
+                    try:
+                        await thread.get_partial_message(int(message_id)).edit(
+                            embed=discord.Embed(title="🗑️ Sesión eliminada de Darwin", description=
+                                "El hilo y la sala alojada se conservan. Darwin ya no gestiona esta partida."),
+                            view=None, allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    except (discord.HTTPException, TypeError, ValueError):
+                        log.warning("No pude retirar los controles de la sesión %s", key)
+            try:
+                parent_id, message_id = event.get("parent_channel_id"), event.get("event_message_id")
+                if parent_id and message_id:
+                    parent = bot.get_channel(int(parent_id))
+                    if isinstance(parent, discord.TextChannel):
+                        await parent.get_partial_message(int(message_id)).edit(view=None)
+            except (discord.HTTPException, TypeError, ValueError):
+                log.warning("No pude retirar los botones de participación de %s", key)
+        return "Sesión eliminada de Darwin. El hilo de Discord y la sala de Archipelago se conservan."
+    if request["action"] != "remove_input":
+        raise StateError("La acción no está disponible.")
+    if engine.is_generating(key) or key in _generation_starting:
+        raise StateError("Detén la generación o espera a que termine antes de eliminar un archivo.")
+    records = store.yaml_records(key) if request["kind"] == "yaml" else store.apworld_records(key)
+    record = next((r for r in records if r.filename == request["filename"]), None)
+    if record is None:
+        raise StateError("Este archivo ya no está en la sesión. Actualiza la lista.")
+    expected = request.get("expected_sha256")
+    if expected is not None and record.sha256 != expected:
+        raise StateError("El archivo cambió desde que lo seleccionaste. Actualiza la lista.")
+    # Preserve message ids before storage removes aliases, so their old checks
+    # can also be cleared. The Discord message itself stays available to readers.
+    message_ids = {record.source_message_id} if record.source_message_id else set()
+    message_ids.update(a["message_id"] for a in _attachment_check_aliases(key).values()
+                       if a["kind"] == record.kind and a["filename"] == record.filename)
+    _cleaning_sessions.add(key)
+    try:
+        removed = await store.remove_input(key, record.kind, record.filename, organizer=True,
+                                           expected_sha256=expected)
+        if not removed:
+            raise StateError("No se pudo encontrar el archivo seleccionado.")
+        await invalidate_remote_room(key)
+    finally:
+        _cleaning_sessions.discard(key)
+    thread = await _panel_action_thread(key)
+    await _refresh_after_input_removal(thread, key)
+    await _clear_removed_input_checks(thread, key, message_ids)
+    return f"Archivo eliminado: {record.original_name}. Puedes subir una nueva versión."
+
+
+async def process_panel_actions_once() -> None:
+    requests = await asyncio.to_thread(claim_actions, config.data_dir)
+    for request in requests:
+        try:
+            message = await apply_panel_action(request)
+            ok = True
+        except asyncio.CancelledError:
+            await asyncio.to_thread(finish_action, config.data_dir, request["id"], ok=False,
+                                    message="La acción fue interrumpida. Actualiza la lista y revisa su estado.")
+            raise
+        except Exception as exc:
+            log.warning("Acción del panel rechazada para %s: %s", request["key"], exc)
+            ok, message = False, str(exc)
+        await asyncio.to_thread(finish_action, config.data_dir, request["id"], ok=ok, message=message)
+
+
+async def panel_action_watcher() -> None:
+    while not bot.is_closed():
+        try:
+            await process_panel_actions_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("No pude procesar las acciones del panel")
+        await asyncio.sleep(1)
+
+
 def _cleanup_marker_path(key: str) -> Path:
     if not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None:
         raise StateError("La clave de la sesión no es válida para limpiarla.")
@@ -1996,12 +2415,7 @@ async def delete_local_session(
                 return False
             if engine.is_generating(key):
                 return False
-        await engine.cancel(key)
-        for _ in range(100):
-            if not engine.is_generating(key):
-                break
-            await asyncio.sleep(0.1)
-        else:
+        if not await _stop_generation_pipeline(key):
             log.warning("Limpieza aplazada: la generación de %s aún se está deteniendo", key)
             return False
         if expected_room_url is not None:
@@ -2210,15 +2624,27 @@ async def _check_room_address(thread: discord.Thread, key: str) -> None:
     """Detecta cambios de host:port de la sala (reinicio en archipelago.gg) y avisa en el hilo."""
     try:
         room, changed, previous = await webhost.refresh_room_address(key)
-        if not changed or room is None:
+        if room is None:
             return
-        log.info("Room address changed for %s: %s -> %s", key, previous or "(vacía)", room.address)
-        if previous:
-            await thread.send(
-                f"🔁 **La sala cambió de dirección.** Conéctate ahora a `{room.address}` (antes `{previous}`).",
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        await refresh_panel(thread, key)
+        if changed:
+            log.info("Room address changed for %s: %s -> %s", key, previous or "(vacía)", room.address)
+            if previous:
+                await thread.send(
+                    f"🔁 **La sala cambió de dirección.** Conéctate ahora a `{room.address}` (antes `{previous}`).",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            try:
+                await refresh_panel(thread, key)
+            except discord.HTTPException:
+                log.warning("La sala de %s tiene puerto, pero no pude actualizar su panel.", key)
+        if room.address and store.ui(key).get("pending_room_settings_url") == room.room_url:
+            await apply_hosted_room_settings(thread, key)
+            store.set_ui(key, pending_room_settings_url=None)
+        # A room can acquire its first port after generation's startup timeout,
+        # or a Discord failure can leave its ready notification pending.
+        if ((changed and not previous)
+                or store.ui(key).get("pending_ready_room_url") == room.room_url):
+            await announce_room_ready(thread, key)
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -2355,6 +2781,8 @@ async def _sync_attachment_check(message: discord.Message, key: str, *, accepted
     # duplicate messages which do not have their own input-record metadata.
     if not store.exists(key) or key in _cleaning_sessions:
         return
+    if int(message.id) in store.suppressed_message_ids(key):
+        return
     values = store.ui(key).get("attachment_check_retry_message_ids", [])
     pending = set()
     if isinstance(values, list):
@@ -2393,6 +2821,12 @@ async def repair_saved_attachment_checks(
     for message_id in sorted(message_ids - (skip_message_ids or set())):
         try:
             message = await thread.fetch_message(message_id)
+            if not store.exists(key) or store.is_deleted(key):
+                return
+            # A preceding Unknown Message (or a concurrent desktop removal) may
+            # have removed the file and its duplicate aliases during this scan.
+            records = _saved_input_records(key)
+            aliases = _attachment_check_aliases(key)
             relevant = _supported_message_files(message)
             linked = [(record, exists) for record, exists in records
                       if record.source_message_id == message_id]
@@ -2412,8 +2846,9 @@ async def repair_saved_attachment_checks(
                     accepted = False
                     break
             await _sync_attachment_check(message, key, accepted=accepted)
-        except discord.NotFound:
-            # A deleted Discord source does not invalidate its preserved input.
+        except discord.NotFound as exc:
+            if exc.code == 10008:
+                await remove_linked_message_inputs(thread, key, {message_id}, notify=False)
             continue
         except (discord.Forbidden, discord.HTTPException) as exc:
             _attachment_feedback_warning(key, "recuperar las marcas de archivos del historial", exc)
@@ -2422,6 +2857,27 @@ async def repair_saved_attachment_checks(
 
 
 async def process_message_attachments(
+    message: discord.Message, *, silent: bool = False, refresh: bool = True,
+    remember_scan: bool = True,
+) -> int:
+    if message.author.bot or not isinstance(message.channel, discord.Thread):
+        return 0
+    key = store.key(message.guild.id if message.guild else None, message.channel.id)
+    tracked = (key, int(message.id))
+    _ingesting_messages[tracked] = _ingesting_messages.get(tracked, 0) + 1
+    try:
+        return await _process_message_attachments(
+            message, silent=silent, refresh=refresh, remember_scan=remember_scan,
+        )
+    finally:
+        remaining = _ingesting_messages[tracked] - 1
+        if remaining:
+            _ingesting_messages[tracked] = remaining
+        else:
+            _ingesting_messages.pop(tracked, None)
+
+
+async def _process_message_attachments(
     message: discord.Message,
     *,
     silent: bool = False,
@@ -2439,6 +2895,8 @@ async def process_message_attachments(
     key = store.key(message.guild.id if message.guild else None, message.channel.id)
     if key in _cleaning_sessions or not store.exists(key):
         return 0
+    if int(message.id) in store.suppressed_message_ids(key):
+        return 0
 
     relevant = _supported_message_files(message)
     if not relevant:
@@ -2447,6 +2905,7 @@ async def process_message_attachments(
     # History is rescanned on restart. Never import the same Discord attachment twice.
     saved_records = _saved_input_records(key)
     aliases = _attachment_check_aliases(key)
+    suppressed = store.suppressed_attachment_ids(key)
     aliases_changed = False
     added_count = 0
     accepted_count = 0
@@ -2458,6 +2917,9 @@ async def process_message_attachments(
             aid = int(att.id)
         except Exception:
             aid = None
+        if aid in suppressed:
+            # A new upload has a new id; repairing history cannot undo removal.
+            continue
         match = _saved_message_attachment(saved_records, int(message.id), att, aliases)
         if match is not None:
             if match[1]:
@@ -2560,16 +3022,26 @@ async def on_raw_thread_delete(payload: discord.RawThreadDeleteEvent):
 
 @bot.event
 async def on_raw_message_delete(payload:discord.RawMessageDeleteEvent):
-    # Darwin keeps its own local copy of accepted inputs. Deleting the Discord
-    # message (including the source of a forwarded snapshot) must not delete files
-    # that are already part of the Archi.
-    return
+    key = store.key(payload.guild_id, payload.channel_id)
+    if not store.exists(key):
+        return
+    try:
+        thread = await _panel_action_thread(key)
+        await remove_linked_message_inputs(thread, key, {payload.message_id})
+    except Exception:
+        log.exception("No pude retirar los archivos del mensaje eliminado en %s", key)
 
 
 @bot.event
 async def on_raw_bulk_message_delete(payload:discord.RawBulkMessageDeleteEvent):
-    # Same persistence rule as single-message deletion.
-    return
+    key = store.key(payload.guild_id, payload.channel_id)
+    if not store.exists(key):
+        return
+    try:
+        thread = await _panel_action_thread(key)
+        await remove_linked_message_inputs(thread, key, set(payload.message_ids))
+    except Exception:
+        log.exception("No pude retirar los archivos de mensajes eliminados en %s", key)
 
 
 @bot.event
@@ -2799,6 +3271,7 @@ async def on_ready():
             await bot.close(); return
         log.info("Darwin listo (panel de estado %s).","activo" if status_panel.armed else "desactivado")
         asyncio.create_task(session_maintenance(), name="session-maintenance")
+        asyncio.create_task(panel_action_watcher(), name="panel-actions")
         asyncio.create_task(ensure_lobby_panel() if config.lobby_create_panel else remove_lobby_panel())
         asyncio.create_task(status_heartbeat())
         try:(config.data_dir/"stop.request").unlink(missing_ok=True)

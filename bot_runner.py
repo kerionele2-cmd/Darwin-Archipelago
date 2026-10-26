@@ -12,6 +12,8 @@ from dotenv.main import DotEnv
 CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
 READY_MARKER = "Darwin listo"
 STOP_FILE_NAME = "stop.request"  # la app lo crea; bot.py lo detecta y se apaga con calma
+MAX_QUEUED_LINES = 3000
+MAX_CONSOLE_LINE_CHARS = 4096
 
 
 class RunnerError(RuntimeError):
@@ -49,7 +51,10 @@ class BotRunner:
         self.proc: subprocess.Popen | None = None
         self.state = "off"  # off | starting | on | stopping
         self.exit_code: int | None = None
-        self._lines: queue.Queue[str] = queue.Queue()
+        self._lines: queue.Queue[str] = queue.Queue(maxsize=MAX_QUEUED_LINES)
+        self._lines_lock = threading.Lock()
+        self._dropped_lines = 0
+        self._ready_seen = threading.Event()
 
     # --- rutas ---
     def python_path(self) -> Path:
@@ -92,22 +97,46 @@ class BotRunner:
         )
         self.exit_code = None
         self.state = "starting"
+        self._ready_seen.clear()
         threading.Thread(target=self._pump, args=(self.proc,), daemon=True).start()
 
     def _pump(self, proc: subprocess.Popen) -> None:
         assert proc.stdout is not None
-        for line in proc.stdout:
-            self._lines.put(line.rstrip("\r\n"))
+        previous = ""
+        try:
+            while True:
+                # readline(size) also bounds a community world's output when it
+                # writes an exceptionally long line without a newline.
+                line = proc.stdout.readline(MAX_CONSOLE_LINE_CHARS)
+                if not line:
+                    break
+                if READY_MARKER in previous + line:
+                    self._ready_seen.set()
+                previous = line[-len(READY_MARKER):]
+                self._queue_line(line.rstrip("\r\n"))
+        except (OSError, ValueError):
+            self._queue_line("[Consola: se interrumpió la lectura de la salida del bot.]")
+
+    def _queue_line(self, line: str) -> None:
+        with self._lines_lock:
+            if self._lines.full():
+                self._lines.get_nowait()
+                self._dropped_lines += 1
+            self._lines.put_nowait(line)
 
     def tick(self) -> list[str]:
         """Llamar a menudo desde la interfaz: devuelve líneas nuevas y actualiza el estado."""
         lines: list[str] = []
-        while True:
-            try:
-                lines.append(self._lines.get_nowait())
-            except queue.Empty:
-                break
-        if self.state == "starting" and any(READY_MARKER in ln for ln in lines):
+        with self._lines_lock:
+            if self._dropped_lines:
+                lines.append(f"[Consola: se omitieron {self._dropped_lines} líneas antiguas por exceso de salida.]")
+                self._dropped_lines = 0
+            while True:
+                try:
+                    lines.append(self._lines.get_nowait())
+                except queue.Empty:
+                    break
+        if self.state == "starting" and (self._ready_seen.is_set() or any(READY_MARKER in ln for ln in lines)):
             self.state = "on"
         if self.proc is not None and self.proc.poll() is not None and self._lines.empty():
             self.exit_code = self.proc.returncode

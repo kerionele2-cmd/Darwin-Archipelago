@@ -14,7 +14,7 @@ from pathlib import Path
 
 try:
     import tkinter as tk
-    from tkinter import messagebox, scrolledtext, ttk
+    from tkinter import filedialog, messagebox, scrolledtext, ttk
 except ImportError:  # Python sin Tcl/Tk
     if sys.platform == "win32":
         import ctypes
@@ -27,7 +27,8 @@ except ImportError:  # Python sin Tcl/Tk
     sys.exit(1)
 
 from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError
-from session_overview import SessionOverview, SessionSnapshot, read_session_snapshot
+from session_actions import read_result, submit_action
+from session_overview import SessionFile, SessionOverview, SessionSnapshot, read_session_snapshot
 from status_panel import release_panel
 
 ROOT = Path(__file__).resolve().parent
@@ -52,6 +53,10 @@ class App:
         self._session_snapshot: SessionSnapshot | None = None
         self._sessions_by_key: dict[str, SessionOverview] = {}
         self._configuring = False
+        self._pending_action: dict | None = None
+        self._action_updates: queue.Queue[dict] = queue.Queue()
+        self._action_worker_running = False
+        self._next_action_poll = 0.0
         self.root = tk.Tk()
         self.root.title("Darwin Panel")
         self.root.geometry("980x700")
@@ -82,8 +87,14 @@ class App:
         self.sessions_tab = ttk.Frame(self.tabs, padding=8)
         self.log_tab = ttk.Frame(self.tabs)
         self.tabs.add(self.sessions_tab, text="Sesiones")
-        self.tabs.add(self.log_tab, text="Registro")
+        self.tabs.add(self.log_tab, text="CMD / Consola")
         self._build_sessions_tab()
+        console_actions = ttk.Frame(self.log_tab, padding=6)
+        console_actions.pack(fill="x")
+        ttk.Label(console_actions, text="Salida del bot y de la generación").pack(side="left")
+        ttk.Button(console_actions, text="Guardar…", command=self.save_console).pack(side="right", padx=(4, 0))
+        ttk.Button(console_actions, text="Copiar", command=self.copy_console).pack(side="right", padx=4)
+        ttk.Button(console_actions, text="Limpiar vista", command=self.clear_console).pack(side="right", padx=4)
         self.log = scrolledtext.ScrolledText(self.log_tab, height=14, font=("Consolas", 9), bg="#111", fg="#ddd",
                                              insertbackground="#ddd", state="disabled")
         self.log.pack(fill="both", expand=True)
@@ -93,6 +104,16 @@ class App:
 
     # ---- utilidades ----
     def _build_sessions_tab(self) -> None:
+        # Reserve the footer before the expandable trees, so its actions stay
+        # visible even when the window is reduced to its minimum height.
+        self.action_status = ttk.Label(self.sessions_tab, text="Selecciona un archivo o una sesión. El bot debe estar encendido para aplicar los cambios.", wraplength=860)
+        self.action_status.pack(side="bottom", fill="x", pady=(5, 0))
+        actions = ttk.Frame(self.sessions_tab)
+        actions.pack(side="bottom", fill="x", pady=(8, 0))
+        self.btn_remove_file = ttk.Button(actions, text="Eliminar archivo seleccionado", command=self.remove_selected_file)
+        self.btn_remove_file.pack(side="left")
+        self.btn_remove_session = ttk.Button(actions, text="Eliminar sesión seleccionada", command=self.remove_selected_session)
+        self.btn_remove_session.pack(side="left", padx=8)
         header = ttk.Frame(self.sessions_tab)
         header.pack(fill="x", pady=(0, 6))
         self.session_summary = ttk.Label(header, text="Leyendo sesiones…")
@@ -106,7 +127,7 @@ class App:
         self.sessions_tree.bind("<<TreeviewSelect>>", self._show_selected_session)
         ttk.Label(
             self.sessions_tab,
-            text="Archivos detectados / esperados. La lista muestra las sesiones abiertas guardadas; no verifica la conexión de la sala.",
+            text="Sesiones guardadas y sus archivos. «Sala creada» no verifica la conexión de la sala.",
             wraplength=860,
         ).pack(fill="x", pady=(5, 10))
         self.session_detail = ttk.Label(self.sessions_tab, text="Selecciona una partida para ver sus archivos.")
@@ -119,6 +140,7 @@ class App:
         )
         self.files_tree.tag_configure("missing", foreground="#b03a2e")
         self.files_tree.tag_configure("found", foreground="#196f3d")
+        self.files_tree.bind("<<TreeviewSelect>>", lambda _event: self._update_action_controls())
 
     @staticmethod
     def _make_tree(parent, columns, *, height):
@@ -126,7 +148,7 @@ class App:
         frame.pack(fill="both", expand=True)
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
-        tree = ttk.Treeview(frame, columns=tuple(c[0] for c in columns), show="headings", height=height)
+        tree = ttk.Treeview(frame, columns=tuple(c[0] for c in columns), show="headings", height=height, selectmode="browse")
         for name, title, width in columns:
             tree.heading(name, text=title)
             tree.column(name, width=width, minwidth=60, stretch=True)
@@ -181,9 +203,9 @@ class App:
                 self.sessions_tree.insert("", "end", iid=session.key, values=(
                     session.name, session.status, yaml_count, apworld_count,
                 ))
-            text = f"{len(snapshot.sessions)} sesión(es) abierta(s)"
+            text = f"{len(snapshot.sessions)} sesión(es) guardada(s)"
             if not snapshot.sessions:
-                text = "Todavía no hay sesiones abiertas en la carpeta de datos activa."
+                text = "Todavía no hay sesiones guardadas en la carpeta de datos activa."
             if snapshot.unreadable:
                 text += f" · No se pudo leer {snapshot.unreadable} sesión(es); sus archivos se conservan."
             self.session_summary.configure(text=snapshot.error or text)
@@ -195,21 +217,162 @@ class App:
             self._show_selected_session()
 
     def _show_selected_session(self, _event=None) -> None:
+        old_file = self._selected_file()
+        old_key = getattr(self, "_displayed_session_key", None)
         selected = self.sessions_tree.selection()
         session = self._sessions_by_key.get(selected[0]) if selected else None
+        self._displayed_session_key = session.key if session else None
+        self._displayed_files: dict[str, SessionFile] = {}
         for row in self.files_tree.get_children():
             self.files_tree.delete(row)
         if session is None:
             self.session_detail.configure(text="Selecciona una partida para ver sus archivos.")
+            self._update_action_controls()
             return
         self.session_detail.configure(text=f"{session.name} · {session.status}")
         if not session.files:
             self.session_detail.configure(text=f"{session.name} · Todavía no se han detectado YAMLs ni APWorlds.")
         for index, file in enumerate(session.files):
+            self._displayed_files[str(index)] = file
             self.files_tree.insert("", "end", iid=str(index), values=(
                 file.kind, file.filename, "✓ Sí" if file.present else "⚠ Falta",
                 ", ".join(file.slots) or "—", ", ".join(file.games) or "—",
             ), tags=("found" if file.present else "missing",))
+            if old_key == session.key and old_file is not None and (old_file.kind, old_file.stored_filename) == (file.kind, file.stored_filename):
+                self.files_tree.selection_set(str(index))
+        self._update_action_controls()
+
+    def _selected_session(self) -> SessionOverview | None:
+        selected = self.sessions_tree.selection()
+        return self._sessions_by_key.get(selected[0]) if selected else None
+
+    def _selected_file(self) -> SessionFile | None:
+        session = self._selected_session()
+        selected = self.files_tree.selection()
+        if session is None or not selected:
+            return None
+        displayed = getattr(self, "_displayed_files", None)
+        if displayed is not None:
+            return displayed.get(selected[0])
+        try:
+            index = int(selected[0])
+            return session.files[index] if 0 <= index < len(session.files) else None
+        except (ValueError, IndexError):
+            return None
+
+    def _update_action_controls(self) -> None:
+        if not hasattr(self, "btn_remove_file"):
+            return
+        enabled = (self.runner.running and self.runner.state == "on" and not self.stopping
+                   and self._pending_action is None and not self._configuring)
+        self.btn_remove_file.configure(state="normal" if enabled and self._selected_file() else "disabled")
+        self.btn_remove_session.configure(state="normal" if enabled and self._selected_session() else "disabled")
+
+    def _can_manage_sessions(self) -> bool:
+        if self._pending_action is not None:
+            return False
+        if not self.runner.running or self.runner.state != "on" or self.stopping:
+            messagebox.showinfo("Gestión de sesiones", "Enciende el bot y espera a que esté listo para realizar esta acción.")
+            return False
+        return True
+
+    def remove_selected_file(self) -> None:
+        if not self._can_manage_sessions():
+            return
+        session, file = self._selected_session(), self._selected_file()
+        if session is None or file is None:
+            return
+        if not messagebox.askyesno(
+            "Eliminar archivo",
+            f"¿Eliminar {file.kind} «{file.filename}» de «{session.name}»?\n\n"
+            "Se quitará su copia guardada en Darwin. Si la sesión ya fue generada, tendrás que generar de nuevo. "
+            "La sala alojada en Archipelago no se borrará.",
+        ):
+            return
+        self._submit_session_action(
+            "remove_input", session.key, kind="yaml" if file.kind == "YAML" else "apworld",
+            filename=file.stored_filename or file.filename, expected_sha256=file.sha256,
+        )
+
+    def remove_selected_session(self) -> None:
+        if not self._can_manage_sessions():
+            return
+        session = self._selected_session()
+        if session is None:
+            return
+        if not messagebox.askyesno(
+            "Eliminar sesión",
+            f"¿Eliminar la sesión «{session.name}»?\n\n"
+            "Se detendrán sus tareas y se borrarán sus YAML, APWorld, resultados y datos locales. "
+            "Darwin dejará de gestionar esta partida. El hilo de Discord y la sala de Archipelago se conservarán.",
+        ):
+            return
+        self._submit_session_action("delete_session", session.key)
+
+    def _submit_session_action(self, action: str, key: str, **options) -> None:
+        data_dir = self.runner.data_dir
+        self._pending_action = {"data_dir": data_dir, "request_id": None, "started": time.monotonic()}
+        self.action_status.configure(text="Enviando solicitud al bot…")
+        self._action_worker_running = True
+        self._update_action_controls()
+
+        def send() -> None:
+            try:
+                request_id = submit_action(data_dir, action, key, **options)
+                self._action_updates.put({"request_id": request_id})
+            except Exception as exc:
+                self._action_updates.put({"result": {"ok": False, "message": f"No se pudo enviar la solicitud: {exc}"}})
+
+        threading.Thread(target=send, daemon=True).start()
+
+    def _poll_session_action(self) -> None:
+        pending = self._pending_action
+        if (pending is None or pending["request_id"] is None or self._action_worker_running
+                or time.monotonic() < self._next_action_poll):
+            return
+        self._next_action_poll = time.monotonic() + 1.0
+        self._action_worker_running = True
+        data_dir, request_id = pending["data_dir"], pending["request_id"]
+
+        def read() -> None:
+            try:
+                result = read_result(data_dir, request_id)
+                self._action_updates.put({"result": result})
+            except Exception as exc:
+                # A read failure does not prove the requested operation failed.
+                self._action_updates.put({"read_error": str(exc)})
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _apply_action_updates(self) -> None:
+        while True:
+            try:
+                update = self._action_updates.get_nowait()
+            except queue.Empty:
+                break
+            self._action_worker_running = False
+            pending = self._pending_action
+            if pending is None:
+                continue
+            if "request_id" in update:
+                pending["request_id"] = update["request_id"]
+                self.action_status.configure(text="Solicitud enviada. Esperando confirmación del bot…")
+                continue
+            result = update.get("result")
+            if result is None:
+                if "read_error" in update:
+                    self.action_status.configure(text="No se pudo leer la confirmación. Se volverá a consultar; no repitas la acción.")
+                elif time.monotonic() - pending["started"] > 15:
+                    self.action_status.configure(text="El bot aún no confirma la acción. La solicitud sigue pendiente; revisa CMD / Consola.")
+                continue
+            message = str(result.get("message") or "El bot no devolvió detalles.")
+            success = result.get("ok") is True
+            self.action_status.configure(text=("✓ " if success else "⚠ ") + message)
+            self.write(("— " if success else "— No se completó la acción: ") + message)
+            self._pending_action = None
+            self._next_session_refresh = 0.0
+            self._request_sessions_refresh(force=True)
+            self._update_action_controls()
 
     def _info_text(self) -> str:
         operator = self.env.get("OPERATOR_NAME") or "este PC"
@@ -226,6 +389,27 @@ class App:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def clear_console(self) -> None:
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+
+    def copy_console(self) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.log.get("1.0", "end-1c"))
+
+    def save_console(self) -> None:
+        destination = filedialog.asksaveasfilename(
+            parent=self.root, title="Guardar consola", defaultextension=".log",
+            initialfile="darwin_consola.log", filetypes=(("Registro de texto", "*.log"), ("Todos los archivos", "*.*")),
+        )
+        if not destination:
+            return
+        try:
+            Path(destination).write_text(self.log.get("1.0", "end-1c"), encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("Guardar consola", f"No se pudo guardar: {exc}")
+
     def render(self) -> None:
         state = "stopping" if self.stopping else self.runner.state
         label, color, sub = STATES[state]
@@ -233,11 +417,12 @@ class App:
         self.subtitle.configure(text=sub)
         self.btn_on.configure(state="normal" if state == "off" else "disabled")
         self.btn_off.configure(state="normal" if state in {"on", "starting"} else "disabled")
-        self.btn_settings.configure(state="normal" if state == "off" else "disabled")
+        self.btn_settings.configure(state="normal" if state == "off" and self._pending_action is None else "disabled")
+        self._update_action_controls()
 
     # ---- acciones ----
     def configure_installation(self) -> None:
-        if self.runner.running or self.stopping:
+        if self.runner.running or self.stopping or self._pending_action is not None:
             messagebox.showinfo("Configuración", "Apaga el bot antes de cambiar su configuración.")
             return
         from iniciar_darwin import configurar
@@ -299,6 +484,8 @@ class App:
         self.render()
 
     def tick(self) -> None:
+        self._apply_action_updates()
+        self._poll_session_action()
         self._apply_session_updates()
         self._request_sessions_refresh()
         for line in self.runner.tick():

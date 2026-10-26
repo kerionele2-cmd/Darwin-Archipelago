@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -18,6 +19,8 @@ from runtime_common import missing_archipelago_runtime_files
 
 _LOG_HEAD_BYTES = 256 * 1024
 _LOG_TAIL_BYTES = 8 * 1024 * 1024
+_CONSOLE_CHUNK_BYTES = 16 * 1024
+console_log = logging.getLogger("darwin.generacion")
 _STAGE_MARKERS = (
     ("DARWIN_STAGE:runtime_ready", 22, "APWorlds cargados"),
     ("DARWIN_STAGE:generate_start", 30, "Generando multiworld {spoiler}"),
@@ -330,6 +333,10 @@ class GenerationEngine:
             if not chunk:
                 break
             last_activity = time.monotonic()
+            # Forward actual stdout/stderr to the panel while generation is
+            # running. Oversized chunks keep their beginning and end for the
+            # live view; the diagnostic buffer below retains the original.
+            self._log_console_chunk(key, chunk)
             if len(head_buf) < _LOG_HEAD_BYTES:
                 head_buf += chunk[: _LOG_HEAD_BYTES - len(head_buf)]
             tail_buf += chunk
@@ -352,6 +359,18 @@ class GenerationEngine:
             self._active_processes.pop(key, None)
         self._check_cancelled(key)
         return rc, self._join_log(head_buf, tail_buf, dropped)
+
+    @staticmethod
+    def _log_console_chunk(key: str, chunk: bytes) -> None:
+        if len(chunk) > _CONSOLE_CHUNK_BYTES:
+            half = _CONSOLE_CHUNK_BYTES // 2
+            omitted = len(chunk) - _CONSOLE_CHUNK_BYTES
+            chunk = (chunk[:half]
+                     + f"\n[Consola: se omitieron {omitted} bytes de este bloque]\n".encode("utf-8")
+                     + chunk[-half:])
+        text = chunk.decode("utf-8", errors="replace").rstrip("\r\n")
+        if text:
+            console_log.info("Generación %s:\n%s", key, text)
 
     @staticmethod
     def _join_log(head: bytearray, tail: bytearray, dropped: int) -> str:

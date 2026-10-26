@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 
 
 MAX_STATE_BYTES = 2 * 1024 * 1024
@@ -16,6 +17,8 @@ class SessionFile:
     present: bool
     slots: tuple[str, ...] = ()
     games: tuple[str, ...] = ()
+    stored_filename: str = ""
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,12 +96,16 @@ def _files(directory: Path, state: dict) -> tuple[SessionFile, ...]:
                 kind=kind, filename=_text(record.get("original_name"), filename),
                 present=_plain_file(directory / folder, filename),
                 slots=_labels(record.get("slots")), games=games,
+                stored_filename=filename,
+                sha256=(record["sha256"].lower()
+                        if isinstance(record.get("sha256"), str)
+                        and re.fullmatch(r"[a-fA-F0-9]{64}", record["sha256"]) else None),
             ))
     return tuple(result)
 
 
 def read_session_snapshot(data_dir: Path) -> SessionSnapshot:
-    """Inspect open sessions without creating folders or touching stored state."""
+    """Inspect saved sessions without creating folders or touching stored state."""
     root = Path(data_dir) / "sessions"
     try:
         if not root.exists():
@@ -116,8 +123,6 @@ def read_session_snapshot(data_dir: Path) -> SessionSnapshot:
             if not state_path.exists():
                 continue
             state = _read_state(state_path)
-            if state.get("closed"):
-                continue
             event = state.get("event")
             event = event if isinstance(event, dict) else {}
             status = "Preparando"
@@ -126,6 +131,8 @@ def read_session_snapshot(data_dir: Path) -> SessionSnapshot:
                 status = "Generada"
             if _plain_file(directory, "hosted-room.json"):
                 status = "Sala creada"
+            if state.get("closed"):
+                status = "Cerrada"
             sessions.append(SessionOverview(
                 key=directory.name,
                 name=_text(event.get("name"), "Partida sin nombre"),

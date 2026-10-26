@@ -301,14 +301,15 @@ class AttachmentChecksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.records), 1)
         self.assertIn("historial", logs.output[0])
 
-    async def test_deleted_source_does_not_delete_its_saved_input(self):
+    async def test_confirmed_deleted_message_removes_its_saved_input(self):
         message = self.message(self.attachment())
         await app.process_message_attachments(message, refresh=False)
         self.thread.fetch_message.side_effect = error(discord.NotFound, 404, 10008)
 
         await app.repair_saved_attachment_checks(self.thread, self.key)
 
-        self.assertTrue(self.store.yaml_path(self.key, "player.yaml").is_file())
+        self.assertFalse(self.store.yaml_path(self.key, "player.yaml").is_file())
+        self.assertFalse(self.store.yaml_records(self.key))
 
     async def test_lost_forward_snapshot_can_still_acknowledge_its_preserved_file(self):
         message = self.message(snapshots=[SimpleNamespace(attachments=[self.attachment()])])

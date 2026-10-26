@@ -33,22 +33,23 @@ class SessionOverviewTests(unittest.TestCase):
         self.assertEqual(read_session_snapshot(self.root), SessionSnapshot())
         self.assertFalse(self.root.exists())
 
-    def test_preparing_and_active_rooms_are_visible_closed_sessions_are_hidden(self):
+    def test_preparing_active_and_closed_sessions_can_all_be_managed(self):
         self.state()
         generated = self.state("123-457", generation={"archive": "old-location/seed.zip"})
         hosted = self.state("123-458")
         (hosted / "hosted-room.json").write_text("not read; may contain private metadata")
         self.state("123-459", closed=True)
         overview = read_session_snapshot(self.root)
-        self.assertEqual([row.key for row in overview.sessions], ["123-456", "123-457", "123-458"])
-        self.assertEqual([row.status for row in overview.sessions], ["Preparando", "Generada", "Sala creada"])
+        self.assertEqual([row.key for row in overview.sessions], ["123-456", "123-457", "123-458", "123-459"])
+        self.assertEqual([row.status for row in overview.sessions], ["Preparando", "Generada", "Sala creada", "Cerrada"])
         self.assertEqual(overview.unreadable, 0)
         self.assertTrue((generated / "state.json").is_file())
 
     def test_registered_inputs_show_presence_slots_and_games(self):
+        fingerprint = "a" * 64
         directory = self.state(
             yamls={
-                "player.yaml": {"original_name": "Mi jugador.yaml", "slots": ["Ana"], "games": ["APQuest"]},
+                "player.yaml": {"original_name": "Mi jugador.yaml", "slots": ["Ana"], "games": ["APQuest"], "sha256": fingerprint},
                 "missing.yaml": {"slots": ["Luis"], "games": ["A Link to the Past"]},
             },
             apworlds={"custom.apworld": {"original_name": "juego.apworld", "game": "Juego comunitario"}},
@@ -63,6 +64,8 @@ class SessionOverviewTests(unittest.TestCase):
         self.assertEqual(sum(file.present for file in session.yamls), 1)
         self.assertEqual(files["Mi jugador.yaml"].slots, ("Ana",))
         self.assertEqual(files["Mi jugador.yaml"].games, ("APQuest",))
+        self.assertEqual(files["Mi jugador.yaml"].stored_filename, "player.yaml")
+        self.assertEqual(files["Mi jugador.yaml"].sha256, fingerprint)
         self.assertFalse(files["missing.yaml"].present)
         self.assertTrue(files["juego.apworld"].present)
         self.assertEqual(files["juego.apworld"].games, ("Juego comunitario",))
