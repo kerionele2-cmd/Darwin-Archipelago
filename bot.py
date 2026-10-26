@@ -463,7 +463,41 @@ async def fetch_thread_for_key(key: str, *, confirm_exists: bool = False) -> dis
     return fetched if isinstance(fetched, discord.Thread) else None
 
 
+_message_refresh_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+
+def _same_message_payload(message: discord.Message, embed: discord.Embed, view: discord.ui.View | None) -> bool:
+    """Compare the actual fetched message, including controls, before PATCHing.
+
+    Component ids assigned by Discord are transport metadata. Custom emoji ids
+    are meaningful, so only ignore ids on objects with a component type.
+    """
+    embeds = getattr(message, "embeds", None)
+    components = getattr(message, "components", None)
+    if not isinstance(embeds, list) or not isinstance(components, list):
+        return False
+    if len(embeds) != 1 or embeds[0].to_dict() != embed.to_dict():
+        return False
+
+    def normalize(value):
+        if isinstance(value, dict):
+            return {key: normalize(item) for key, item in value.items()
+                    if key != "id" or "type" not in value}
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        return value
+
+    current = [component.to_dict() for component in components]
+    desired = view.to_components() if view is not None else []
+    return normalize(current) == normalize(desired)
+
+
 async def refresh_event_card(thread: discord.Thread, key: str) -> None:
+    async with _message_refresh_locks.setdefault((key, "event"), asyncio.Lock()):
+        await _refresh_event_card(thread, key)
+
+
+async def _refresh_event_card(thread: discord.Thread, key: str) -> None:
     event = store.event(key)
     if not event:
         return
@@ -473,9 +507,16 @@ async def refresh_event_card(thread: discord.Thread, key: str) -> None:
             return
         message_id = event.get("event_message_id")
         msg = await parent.fetch_message(int(message_id)) if message_id else None
-        if msg is None:
+        if msg is None or not store.exists(key) or store.is_deleted(key):
             return
-        await msg.edit(embed=event_embed(event, key=key), view=EventParticipationView(), allowed_mentions=discord.AllowedMentions.none())
+        # Read the latest state after awaiting HTTP; overlapping attachment or
+        # participation events can share one update of the resulting card.
+        event = store.event(key)
+        if not event:
+            return
+        embed, view = event_embed(event, key=key), EventParticipationView()
+        if not _same_message_payload(msg, embed, view):
+            await msg.edit(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
         log.exception("No pude actualizar la tarjeta de evento %s", key)
 
@@ -500,13 +541,79 @@ async def get_or_create_panel(thread: discord.Thread, key: str) -> discord.Messa
     return msg
 
 
+_PIN_RETRY_SECONDS = 60.0
+_pin_retry_after: dict[tuple[int, int], float] = {}
+_pin_warning_channels: set[int] = set()
+_pin_permission_states: dict[int, bool] = {}
+_pin_locks: dict[tuple[int, int], asyncio.Lock] = {}
+
+
 async def pin_session_panel(message: discord.Message) -> None:
     if message.pinned is True:
         return
-    try:
-        await message.pin(reason="Progreso y sala de Darwin Archipelago")
-    except discord.HTTPException:
-        log.warning("No pude fijar el panel de la partida. Revisa el permiso para fijar mensajes en el hilo.")
+    channel = getattr(message, "channel", None)
+    channel_id = getattr(channel, "id", None)
+    channel_id = channel_id if type(channel_id) is int else 0
+    message_id = getattr(message, "id", None)
+    message_id = message_id if type(message_id) is int else id(message)
+    key = channel_id, message_id
+    async with _pin_locks.setdefault(key, asyncio.Lock()):
+        if message.pinned is True:
+            return
+        permission = None
+        guild = getattr(message, "guild", None) or getattr(channel, "guild", None)
+        member = getattr(guild, "me", None)
+        try:
+            if member is not None and callable(getattr(channel, "permissions_for", None)):
+                permissions = channel.permissions_for(member)
+                if isinstance(permissions, discord.Permissions):
+                    permission = permissions.pin_messages
+        except (AttributeError, TypeError, discord.ClientException):
+            # A thread whose parent is absent from the cache has unknown
+            # permissions. Let Discord decide instead of inventing a denial.
+            pass
+        if permission is False:
+            _pin_permission_states[channel_id] = False
+            if channel_id not in _pin_warning_channels:
+                _pin_warning_channels.add(channel_id)
+                log.warning(
+                    "No pude fijar el panel: falta el permiso «Fijar mensajes» para Darwin "
+                    "en el canal del hilo. Actívalo en los permisos del canal padre."
+                )
+            return
+        if permission is True:
+            if _pin_permission_states.get(channel_id) is False:
+                # A permission repair must take effect on the very next refresh.
+                for previous in [item for item in _pin_retry_after if item[0] == channel_id]:
+                    _pin_retry_after.pop(previous, None)
+            _pin_permission_states[channel_id] = True
+            _pin_warning_channels.discard(channel_id)
+        if time.monotonic() < _pin_retry_after.get(key, 0.0):
+            return
+        try:
+            await message.pin(reason="Progreso y sala de Darwin Archipelago")
+        except discord.Forbidden as exc:
+            _pin_retry_after[key] = time.monotonic() + _PIN_RETRY_SECONDS
+            log.warning(
+                "Discord denegó fijar el panel. Comprueba «Fijar mensajes» en el canal padre "
+                "del hilo (HTTP %s, código %s).", exc.status, exc.code,
+            )
+        except discord.NotFound as exc:
+            _pin_retry_after[key] = time.monotonic() + _PIN_RETRY_SECONDS
+            log.warning(
+                "No pude fijar el panel porque el mensaje o su canal ya no existe "
+                "(HTTP %s, código %s).", exc.status, exc.code,
+            )
+        except discord.HTTPException as exc:
+            _pin_retry_after[key] = time.monotonic() + _PIN_RETRY_SECONDS
+            log.warning(
+                "Discord rechazó fijar el panel (HTTP %s, código %s). "
+                "Se volverá a intentar en una actualización posterior.", exc.status, exc.code,
+            )
+        else:
+            message.pinned = True
+            # Freshly fetched copies can briefly carry an older pinned flag.
+            _pin_retry_after[key] = time.monotonic() + _PIN_RETRY_SECONDS
 
 
 async def announce_room_ready(thread: discord.Thread, key: str) -> bool:
@@ -540,16 +647,25 @@ async def announce_room_ready(thread: discord.Thread, key: str) -> bool:
 
 
 async def refresh_panel(thread: discord.Thread, key: str) -> None:
+    async with _message_refresh_locks.setdefault((key, "panel"), asyncio.Lock()):
+        await _refresh_panel(thread, key)
+    await refresh_event_card(thread, key)
+
+
+async def _refresh_panel(thread: discord.Thread, key: str) -> None:
     msg = await get_or_create_panel(thread, key)
+    if not store.exists(key) or store.is_deleted(key):
+        return
     room = webhost.load_room(key)
     input_status = session_input_status(key)
     ready = bool(store.yaml_records(key)) and not input_status.missing_messages
     view: discord.ui.View | None = None if room else SessionView(can_generate=ready)
     try:
-        await msg.edit(embed=session_embed(key), view=view, allowed_mentions=discord.AllowedMentions.none())
+        embed = session_embed(key)
+        if not _same_message_payload(msg, embed, view):
+            await msg.edit(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
         log.exception("No pude refrescar panel %s", key)
-    await refresh_event_card(thread, key)
 
 
 async def apply_room_settings(key: str) -> None:
@@ -783,7 +899,6 @@ class EventParticipationView(discord.ui.View):
             joined = True
             try: await thread.add_user(interaction.user)
             except discord.HTTPException: joined = False
-            await refresh_event_card(thread, key)
             await refresh_panel(thread, key)
             if joined:
                 await interaction.followup.send(("✅ Te apuntaste" if added else "ℹ️ Ya estabas apuntado") + f" y te añadí a {thread.mention}.", ephemeral=True)
@@ -810,7 +925,6 @@ class EventParticipationView(discord.ui.View):
                 return
             ry, ra = await store.clear_inputs(key, requester_id=interaction.user.id, organizer=False)
             left_thread = await remove_user_from_thread(thread, interaction.user)
-            await refresh_event_card(thread, key)
             await refresh_panel(thread, key)
             detail = f" Retiré también {ry} YAML y {ra} APWorld de la sesión." if (ry or ra) else ""
             if left_thread:
@@ -854,7 +968,6 @@ class RemoveParticipantView(discord.ui.View):
             if not removed:
                 raise StateError("Esa persona ya no estaba en la lista.")
             left_thread = await remove_user_from_thread(thread, target)
-            await refresh_event_card(thread, key)
             await refresh_panel(thread, key)
             note = " y del hilo" if left_thread else "; Discord no me permitió retirarla del hilo"
             await interaction.response.edit_message(
@@ -954,7 +1067,6 @@ class AddPlayerView(discord.ui.View):
                 await thread.add_user(target)
             except (discord.Forbidden, discord.HTTPException):
                 pass
-            await refresh_event_card(thread, key)
             await refresh_panel(thread, key)
             await interaction.response.edit_message(
                 content=f"✅ Añadí a {_player_label(store.player(key, player_id))} como jugador.",
@@ -2182,7 +2294,6 @@ async def _refresh_after_input_removal(thread: discord.Thread | None, key: str) 
         return
     try:
         await refresh_panel(thread, key)
-        await refresh_event_card(thread, key)
     except Exception:
         log.warning("Archivos retirados de %s; no pude actualizar sus mensajes", key)
 

@@ -99,6 +99,8 @@ La tarjeta original del Archi muestra la barra de generación y, cuando la sala 
 
 Darwin publica **«está listo para jugar»** en el hilo cuando dispone de la dirección y el puerto de conexión, tanto al generar automáticamente como al usar `/seed host`. El aviso es público y no menciona automáticamente a todos. Si la sala tarda en arrancar, el monitor comprueba la dirección y avisa cuando aparece el puerto.
 
+Las tarjetas se actualizan cuando cambian su contenido o sus botones. Las actualizaciones simultáneas se agrupan para evitar ediciones repetidas. Si aparece **HTTP 429**, Discord ha pedido esperar: la biblioteca respeta esa espera y reintenta; ese aviso por sí solo no indica un fallo de generación.
+
 ## Permisos de Discord recomendados
 
 - Ver canales
@@ -111,9 +113,12 @@ Darwin publica **«está listo para jugar»** en el hilo cuando dispone de la di
 - Adjuntar archivos
 - Insertar enlaces
 - Gestionar mensajes
+- Fijar mensajes
 - Usar comandos de aplicaciones
 
 No necesita permiso de Administrador.
+
+**Fijar mensajes** es un permiso distinto de **Gestionar mensajes**. Actívalo para Darwin en **Editar canal → Permisos**, dentro del canal donde se crean los archis. Los hilos heredan los permisos de ese canal. Si falta, Darwin lo indica sin volver a intentarlo en cada actualización; al corregirlo, el siguiente refresco puede fijar el panel.
 
 ## Uso de archivos grandes
 

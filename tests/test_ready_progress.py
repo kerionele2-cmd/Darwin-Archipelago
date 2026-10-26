@@ -77,6 +77,8 @@ class ReadyProgressTests(unittest.IsolatedAsyncioTestCase):
             engine=self.engine, refresh_event_card=self.card,
             _event_generation_progress={}, _generation_starting=set(),
             _generation_tasks={}, _cleaning_sessions=set(),
+            _pin_retry_after={}, _pin_warning_channels=set(),
+            _pin_permission_states={}, _pin_locks={},
         )
         self.globals.start()
         self.addCleanup(self.globals.stop)
