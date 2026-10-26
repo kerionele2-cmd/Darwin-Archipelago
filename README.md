@@ -91,11 +91,17 @@ La pestaña **CMD / Consola** muestra la salida del bot y del generador en direc
 
 Los mensajes de Discord reciben **✅** cuando todos sus archivos compatibles se han aceptado y conservan una copia local. También se reparan marcas pendientes al reiniciar, sin volver a importar los APWorld ya guardados. Un mensaje con archivos rechazados o ausentes no se marca como completamente aceptado. Si Discord deniega la reacción, el registro indica los permisos que faltan; un fallo al refrescar el panel no impide marcar un archivo correctamente recibido.
 
+Si una persona envió sus archivos y sigue apareciendo como incompleta, el organizador puede pulsar **Revisar archivos** o usar **`/seed sync`** dentro del hilo. Se revisan también mensajes antiguos que hayan quedado sin detectar, aunque el bot ya haya procesado mensajes posteriores. Los archivos conocidos se comprueban por sus datos guardados sin descargar otra vez sus APWorld. Al arrancar y antes de generar se hace esta revisión para las partidas que aún están en preparación. Si un archivo ya está asignado a otra persona o quedó sin asignar, usa **Asignar archivos** para seleccionar su propietario real.
+
+La revisión espera a que termine cualquier generación y conserva las partidas que ya tienen una sala alojada. Si Discord deniega leer el historial, el bot pide corregir los permisos y no anuncia la revisión como terminada.
+
 **Borrar el mensaje con un YAML/APWorld dentro del hilo de la partida retira sus archivos de Darwin.** Si el bot estaba apagado, comprueba los mensajes guardados al reiniciar y antes de generar. Solo un mensaje confirmado como inexistente provoca la retirada; un fallo de red o permisos no borra nada. Borrar el original de un reenvío en otro canal no equivale a borrar el mensaje dentro de esta partida. También puedes retirar archivos mediante `/seed remove`, `/apworld remove` o desde la app. Las retiradas se recuerdan para que recuperar el historial no vuelva a importar el mismo adjunto; subirlo de nuevo en otro mensaje sí permite añadirlo otra vez.
 
 ## Progreso y aviso de partida lista
 
 La tarjeta original del Archi muestra la barra de generación y, cuando la sala está lista, su servidor, enlace y tracker. El panel del hilo queda fijado. Discord mantiene los mensajes en orden cronológico: fijar el panel y actualizar la tarjeta inicial permite encontrar la información al entrar sin buscarla entre los mensajes recientes.
+
+Un refresco o un nuevo fijado conserva la barra y el botón **Detener generación** mientras la generación sigue activa. Si se pulsa un botón de un mensaje antiguo, el progreso se muestra en el panel guardado y fijado de la partida.
 
 Darwin publica **«está listo para jugar»** en el hilo cuando dispone de la dirección y el puerto de conexión, tanto al generar automáticamente como al usar `/seed host`. El aviso es público y no menciona automáticamente a todos. Si la sala tarda en arrancar, el monitor comprueba la dirección y avisa cuando aparece el puerto.
 

@@ -521,6 +521,19 @@ async def _refresh_event_card(thread: discord.Thread, key: str) -> None:
         log.exception("No pude actualizar la tarjeta de evento %s", key)
 
 
+def session_panel_payload(key: str) -> tuple[discord.Embed, discord.ui.View | None]:
+    """Refreshes and replacement panels must show the same running operation."""
+    progress = _event_generation_progress.get(key)
+    if progress is not None:
+        percent, label = progress
+        return progress_embed(key, percent, label), GenerationProgressView(key)
+    room = webhost.load_room(key)
+    input_status = session_input_status(key)
+    ready = (bool(store.yaml_records(key)) and not input_status.missing_messages
+             and key not in _generation_starting and not engine.is_generating(key))
+    return session_embed(key), None if room else SessionView(can_generate=ready)
+
+
 async def get_or_create_panel(thread: discord.Thread, key: str) -> discord.Message:
     ui = store.ui(key)
     mid = ui.get("panel_message_id")
@@ -531,14 +544,29 @@ async def get_or_create_panel(thread: discord.Thread, key: str) -> discord.Messa
             return msg
         except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
             pass
-    room = webhost.load_room(key)
-    input_status = session_input_status(key)
-    ready = bool(store.yaml_records(key)) and not input_status.missing_messages
-    view: discord.ui.View | None = None if room else SessionView(can_generate=ready)
-    msg = await thread.send(embed=session_embed(key), view=view, allowed_mentions=discord.AllowedMentions.none())
+    embed, view = session_panel_payload(key)
+    msg = await thread.send(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
     store.set_ui(key, panel_message_id=msg.id)
     await pin_session_panel(msg)
     return msg
+
+
+async def generation_panel(
+    thread: discord.Thread, key: str, supplied: discord.Message | None,
+) -> discord.Message:
+    """An old button may start generation, but progress belongs on the saved panel."""
+    async with _message_refresh_locks.setdefault((key, "panel"), asyncio.Lock()):
+        mid = store.ui(key).get("panel_message_id")
+        try:
+            saved_id = int(mid) if mid else None
+        except (TypeError, ValueError):
+            saved_id = None
+        if supplied is not None and (saved_id is None or supplied.id == saved_id):
+            if saved_id is None:
+                store.set_ui(key, panel_message_id=supplied.id)
+            await pin_session_panel(supplied)
+            return supplied
+        return await get_or_create_panel(thread, key)
 
 
 _PIN_RETRY_SECONDS = 60.0
@@ -656,12 +684,8 @@ async def _refresh_panel(thread: discord.Thread, key: str) -> None:
     msg = await get_or_create_panel(thread, key)
     if not store.exists(key) or store.is_deleted(key):
         return
-    room = webhost.load_room(key)
-    input_status = session_input_status(key)
-    ready = bool(store.yaml_records(key)) and not input_status.missing_messages
-    view: discord.ui.View | None = None if room else SessionView(can_generate=ready)
     try:
-        embed = session_embed(key)
+        embed, view = session_panel_payload(key)
         if not _same_message_payload(msg, embed, view):
             await msg.edit(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
@@ -1443,6 +1467,10 @@ class SessionView(discord.ui.View):
         except StateError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
 
+    @discord.ui.button(label="Revisar archivos", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id="darwin:session:sync")
+    async def sync_files(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await review_session_uploads(interaction)
+
     @discord.ui.button(label="Configurar sala", emoji="⚙️", style=discord.ButtonStyle.secondary, custom_id="darwin:session:config")
     async def config_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _open_room_config(interaction)
@@ -1640,6 +1668,10 @@ async def run_generation(thread: discord.Thread, key: str, *, panel: discord.Mes
 
 async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Message | None, interaction: discord.Interaction | None, race: bool=False, spoiler: bool=True, seed: int | None=None):
     require_organizer(key, interaction.user.id if interaction else (store.event(key) or {}).get("creator_user_id", 0))
+    if webhost.load_room(key) is None:
+        # A later upload can advance the live cursor past a missed earlier one.
+        # Re-read message metadata before deciding that a participant is missing.
+        await recover_session_history(thread, key, full_scan=True, strict=True)
     removed_y, removed_a = await reconcile_linked_uploads(thread, key)
     if removed_y or removed_a:
         await thread.send(f"🧹 Detecté archivos cuyo mensaje original fue borrado: {removed_y} YAML / {removed_a} APWorld. No se usarán.")
@@ -1657,7 +1689,7 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         return
-    panel = panel or await get_or_create_panel(thread, key)
+    panel = await generation_panel(thread, key, panel)
     pc = ProgressController(panel, key, thread)
     async def progress(p: int, label: str): await pc.set(p, label)
     try:
@@ -3162,12 +3194,34 @@ async def on_raw_message_edit(payload:discord.RawMessageUpdateEvent):
     return
 
 
-async def recover_session_history(thread: discord.Thread, key: str) -> int:
+_history_scan_locks: dict[str, asyncio.Lock] = {}
+
+
+async def recover_session_history(
+    thread: discord.Thread, key: str, *, full_scan: bool = False, strict: bool = False,
+) -> int:
+    async with _history_scan_locks.setdefault(key, asyncio.Lock()):
+        if not store.exists(key) or store.is_deleted(key):
+            return 0
+        generating = engine.is_generating(key) or key in _generation_starting
+        if generating and _generation_tasks.get(key) is not asyncio.current_task():
+            if strict:
+                raise StateError("Espera a que termine la generación antes de revisar los archivos.")
+            return 0
+        # A hosted seed is already fixed. Recovering an old unseen upload must
+        # not clear its saved room or quietly replace its ongoing management.
+        if webhost.load_room(key) is not None:
+            return 0
+        return await _recover_session_history(thread, key, full_scan=full_scan, strict=strict)
+
+
+async def _recover_session_history(
+    thread: discord.Thread, key: str, *, full_scan: bool, strict: bool,
+) -> int:
     """Recover attachment messages that Darwin may have missed while it was offline.
 
-    Existing files are skipped by source attachment id. The first run scans the
-    thread history; later runs continue after the last attachment message Darwin
-    processed.
+    Full scans also recover holes before the live cursor. Known attachments are
+    verified from local metadata, without downloading their APWorld bytes again.
     """
     ui = store.ui(key)
     try:
@@ -3176,7 +3230,7 @@ async def recover_session_history(thread: discord.Thread, key: str) -> int:
         after_id = 0
 
     kwargs: dict[str, Any] = {"limit": None, "oldest_first": True}
-    if after_id:
+    if after_id and not full_scan:
         kwargs["after"] = discord.Object(id=after_id)
 
     added = 0
@@ -3196,11 +3250,46 @@ async def recover_session_history(thread: discord.Thread, key: str) -> int:
             )
     except (discord.Forbidden, discord.HTTPException) as exc:
         _attachment_feedback_warning(key, "revisar el historial de archivos", exc)
+        if strict:
+            if isinstance(exc, discord.Forbidden):
+                raise StateError("Discord no permite leer el historial del hilo. Activa «Ver canal» y «Leer el historial de mensajes» para Darwin y vuelve a revisar los archivos.") from exc
+            raise StateError("Discord no pudo completar la revisión del historial. Los archivos guardados se conservan; vuelve a intentarlo en unos segundos.") from exc
 
     if last_seen_id > after_id:
         store.set_ui(key, history_scan_message_id=last_seen_id)
     await repair_saved_attachment_checks(thread, key, skip_message_ids=visited_message_ids)
     return added
+
+
+async def review_session_uploads(interaction: discord.Interaction) -> None:
+    try:
+        thread, key = require_thread(interaction)
+        require_organizer(key, interaction.user.id)
+        if engine.is_generating(key) or key in _generation_starting:
+            raise StateError("Espera a que termine la generación antes de revisar los archivos.")
+        if webhost.load_room(key) is not None:
+            raise StateError("Esta partida ya tiene una sala alojada. Sus archivos y su sala se conservan.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        added = await recover_session_history(thread, key, full_scan=True, strict=True)
+        await refresh_panel(thread, key)
+        status = session_input_status(key)
+        detail = ("\n" + "\n".join(f"• {item}" for item in status.missing_messages[:10])) if status.missing_messages else "\nLos archivos requeridos están detectados."
+        if status.missing_messages:
+            detail += "\nSi un archivo ya aparece bajo otra persona o sin asignar, usa **Asignar archivos** para elegir su propietario real."
+        await interaction.followup.send(
+            f"🔄 Revisión terminada: recuperé **{added} archivo(s)** del historial." + detail,
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except StateError as exc:
+        if interaction.response.is_done():
+            await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+
+
+@seed_group.command(name="sync", description="Revisa el historial y recupera YAML/APWorld que no aparezcan en el panel")
+async def seed_sync(interaction: discord.Interaction):
+    await review_session_uploads(interaction)
 
 
 async def restore_active_sessions():
@@ -3219,7 +3308,7 @@ async def restore_active_sessions():
             if not thread:
                 continue
 
-            recovered = await recover_session_history(thread, key)
+            recovered = await recover_session_history(thread, key, full_scan=True)
             yaml_count = len(store.yaml_records(key))
             apworld_count = len(store.apworld_records(key))
             log.info(

@@ -107,6 +107,7 @@ class ReadyProgressTests(unittest.IsolatedAsyncioTestCase):
         self.generation_patches = patch.multiple(
             app,
             reconcile_linked_uploads=AsyncMock(return_value=(0, 0)),
+            recover_session_history=AsyncMock(return_value=0),
             session_input_status=Mock(return_value=SimpleNamespace(
                 missing_messages=(), people=(), anonymous_yamls=(), anonymous_apworlds=(),
             )),
