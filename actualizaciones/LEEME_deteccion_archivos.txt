@@ -1,9 +1,9 @@
-DETECCIÓN DE ARCHIVOS Y PANEL — DARWIN 1.3.2
+DETECCIÓN DE ARCHIVOS Y PANEL — DARWIN 1.3.3
 
 Para una instalación que ya tiene el panel de sesiones:
 1. Pulsa APAGAR y cierra el panel.
 2. Combina la carpeta Darwin del ZIP con la carpeta Darwin que ya tienes,
-   aceptando reemplazar bot.py y VERSION.txt. No borres la carpeta anterior.
+   aceptando reemplazar los archivos del programa incluidos. No borres la carpeta anterior.
 3. Abre INICIAR.bat y pulsa ENCENDER.
 4. En el hilo de la partida pulsa Revisar archivos, o escribe /seed sync.
 

@@ -601,7 +601,6 @@ class GenerationEngine:
                         # la seed. /hint ya sabe construirlo bajo demanda. No hagamos
                         # esperar a todo el Discord por un paso opcional.
                         catalog_ready = self.hint_catalog(key) is not None
-                        catalog_error = None if catalog_ready else "Catálogo de hints diferido; se construirá al usar /hint."
                         if progress: await progress(100, "Generación completada")
                         return GenerationResult(
                             archive=archive,
@@ -609,7 +608,9 @@ class GenerationEngine:
                             log_tail=full_log[-8000:],
                             attempts=attempt,
                             hint_catalog_ready=catalog_ready,
-                            hint_catalog_error=catalog_error,
+                            # Not prepared yet is normal lazy initialization,
+                            # not a failed attempt to read the seed.
+                            hint_catalog_error=None,
                         )
 
                     signature = self._failure_signature(log_text)

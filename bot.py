@@ -1719,11 +1719,11 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
             # Deleting the old panel or denying its edit does not undo a seed or
             # a hosted room. The starter card and public ready notice still work.
             log.warning("La generación de %s terminó, pero no pude actualizar su panel.", key)
-        if not result.hint_catalog_ready:
+        if not result.hint_catalog_ready and result.hint_catalog_error:
             log.warning("Hint catalog unavailable for %s: %s", key, result.hint_catalog_error)
             try:
                 await thread.send(
-                    "⚠️ La seed y la sala son válidas, pero Darwin no pudo preparar el catálogo de `/hint`. "
+                    "⚠️ La seed es válida, pero Darwin no pudo preparar el catálogo de `/hint`. "
                     "La generación no se descartó; `/hint` volverá a intentar construirlo cuando se use."
                 )
             except discord.HTTPException:

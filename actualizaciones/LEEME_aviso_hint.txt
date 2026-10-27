@@ -1,0 +1,19 @@
+CORRECCIÓN DEL AVISO DE HINT — DARWIN 1.3.3
+
+El catálogo de sugerencias de /hint se prepara bajo demanda. Que todavía esté
+pendiente no significa que haya fallado. La versión anterior publicaba una
+advertencia incorrecta al terminar una seed nueva.
+
+Esta actualización distingue el estado pendiente de un fallo real. La partida
+actual sigue siendo válida y no necesitas volver a generarla.
+
+1. Apaga el bot y cierra el panel.
+2. Combina la carpeta Darwin del ZIP con tu carpeta Darwin existente, aceptando
+   reemplazar bot.py, generation.py y VERSION.txt. No borres la carpeta anterior.
+3. Abre INICIAR.bat y pulsa ENCENDER.
+
+Si usas la distribución antigua con archivos sueltos, copia el contenido de la
+carpeta Darwin del ZIP junto a tu bot.py.
+
+Se conservan tu configuración y las partidas guardadas. El aviso anterior ya
+publicado en Discord no cambia la validez de la seed ni de la sala.

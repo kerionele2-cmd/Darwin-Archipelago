@@ -1,9 +1,9 @@
-CORRECCIÓN DE AVISOS DE DISCORD — DARWIN 1.3.2
+CORRECCIÓN DE AVISOS DE DISCORD — DARWIN 1.3.3
 
 Para una copia que ya tiene la actualización del panel y sesiones:
 1. Pulsa APAGAR y cierra el panel.
 2. Combina la carpeta Darwin de correccion_avisos_discord.zip con tu carpeta
-   Darwin existente y acepta reemplazar bot.py y VERSION.txt.
+   Darwin existente y acepta reemplazar los archivos del programa incluidos.
 3. Abre INICIAR.bat y pulsa ENCENDER.
 
 Si tienes todos los archivos sueltos, copia el contenido de Darwin del ZIP junto
