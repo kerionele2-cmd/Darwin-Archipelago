@@ -1473,7 +1473,7 @@ class SessionView(discord.ui.View):
         super().__init__(timeout=None)
         self.generate.disabled = not can_generate
 
-    @discord.ui.button(label="Generar Archipelago", emoji="🎲", style=discord.ButtonStyle.success, custom_id="darwin:session:generate")
+    @discord.ui.button(label="Generar Archipelago", emoji="🎲", style=discord.ButtonStyle.success, row=0, custom_id="darwin:session:generate")
     async def generate(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             thread, key = require_thread(interaction)
@@ -1487,15 +1487,30 @@ class SessionView(discord.ui.View):
         except StateError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
 
-    @discord.ui.button(label="Revisar archivos", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id="darwin:session:sync")
+    @discord.ui.button(label="Revisar archivos", emoji="🔄", style=discord.ButtonStyle.secondary, row=0, custom_id="darwin:session:sync")
     async def sync_files(self, interaction: discord.Interaction, button: discord.ui.Button):
         await review_session_uploads(interaction)
 
-    @discord.ui.button(label="Configurar sala", emoji="⚙️", style=discord.ButtonStyle.secondary, custom_id="darwin:session:config")
+    @discord.ui.button(label="Configurar sala", emoji="⚙️", style=discord.ButtonStyle.secondary, row=0, custom_id="darwin:session:config")
     async def config_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _open_room_config(interaction)
 
-    @discord.ui.button(label="Quitar participante", emoji="👤", style=discord.ButtonStyle.secondary, custom_id="darwin:session:kick")
+    @discord.ui.button(label="Añadir jugador", emoji="➕", style=discord.ButtonStyle.secondary, row=1, custom_id="darwin:session:add-player")
+    async def add_player_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            _thread, key = require_thread(interaction)
+            require_organizer(key, interaction.user.id)
+            if webhost.load_room(key):
+                raise StateError("La sala ya fue generada; no se pueden añadir jugadores a esta seed.")
+            await interaction.response.send_message(
+                "➕ **Añadir jugador**\nPuedes crear una persona sin Discord o seleccionar una cuenta de Discord.",
+                view=AddPlayerView(key),
+                ephemeral=True,
+            )
+        except StateError as exc:
+            await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+
+    @discord.ui.button(label="Quitar jugador", emoji="👤", style=discord.ButtonStyle.secondary, row=1, custom_id="darwin:session:kick")
     async def kick_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             _thread, key = require_thread(interaction)
@@ -1510,7 +1525,7 @@ class SessionView(discord.ui.View):
         except StateError as exc:
             await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
 
-    @discord.ui.button(label="Asignar archivos", emoji="📂", style=discord.ButtonStyle.primary, custom_id="darwin:session:assign")
+    @discord.ui.button(label="Asignar archivos", emoji="📂", style=discord.ButtonStyle.secondary, row=1, custom_id="darwin:session:assign")
     async def assign_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             _thread, key = require_thread(interaction)
@@ -1525,21 +1540,6 @@ class SessionView(discord.ui.View):
             await interaction.response.send_message(
                 "📂 **Asignar / reasignar archivos**\nElige un archivo y después su propietario real." + note,
                 view=AssignFilesView(key),
-                ephemeral=True,
-            )
-        except StateError as exc:
-            await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
-
-    @discord.ui.button(label="Añadir jugador", emoji="➕", style=discord.ButtonStyle.secondary, custom_id="darwin:session:add-player")
-    async def add_player_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        try:
-            _thread, key = require_thread(interaction)
-            require_organizer(key, interaction.user.id)
-            if webhost.load_room(key):
-                raise StateError("La sala ya fue generada; no se pueden añadir jugadores a esta seed.")
-            await interaction.response.send_message(
-                "➕ **Añadir jugador**\nPuedes crear una persona sin Discord o seleccionar una cuenta de Discord.",
-                view=AddPlayerView(key),
                 ephemeral=True,
             )
         except StateError as exc:
