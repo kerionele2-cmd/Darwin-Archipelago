@@ -255,6 +255,10 @@ class GenerationEngine:
     ) -> tuple[int, str]:
         cmd = [
             sys.executable,
+            # Archipelago's release build uses optimize=1 (setup.py). Match
+            # that mode in this child instead of enabling source/debug-only
+            # assertions that are absent from the official desktop generator.
+            "-O",
             str(Path(__file__).resolve().with_name("native_generate_runner.py")),
             "--archipelago-dir", str(self.config.archipelago_dir),
             "--user-dir", str(user_dir),
@@ -271,12 +275,16 @@ class GenerationEngine:
             cmd += ["--override-world", stem]
 
         self._check_cancelled(key)
+        generation_env = self._env()
+        # Pin exactly level 1: an inherited -OO environment would also discard
+        # docstrings that community worlds may use. The bot itself stays normal.
+        generation_env["PYTHONOPTIMIZE"] = "1"
         process = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(Path(__file__).resolve().parent),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env=self._env(),
+            env=generation_env,
             limit=8 * 1024 * 1024,
         )
         self._active_processes[key] = process

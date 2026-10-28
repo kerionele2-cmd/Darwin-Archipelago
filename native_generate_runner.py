@@ -304,6 +304,7 @@ def main() -> int:
     hidden = configure_runtime(ap_dir, user_dir, set(args.override_world))
     restore_dialogs = _install_noninteractive_dialog_guard()
     print("DARWIN_INFO:noninteractive_dialog_guard=enabled", flush=True)
+    print(f"DARWIN_INFO:python_optimize={sys.flags.optimize}", flush=True)
     print("DARWIN_STAGE:runtime_ready", flush=True)
     if hidden:
         print("DARWIN_INFO:hidden_builtin_worlds=" + ",".join(sorted(hidden)), flush=True)

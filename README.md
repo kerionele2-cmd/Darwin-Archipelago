@@ -15,6 +15,8 @@ Darwin no implementa un generador alternativo y no corrige lógica de los worlds
 5. La generación ejecuta el `Generate.py` real de Archipelago 0.6.8.
 6. Si un YAML/APWorld es incompatible o tiene lógica defectuosa, Archipelago falla y Darwin muestra el archivo/slot/world a revisar. No se aplican parches automáticos de reglas, fillers, locations ni items.
 
+El proceso generador usa optimización de Python de nivel 1, igual que los módulos compilados de la distribución oficial de Archipelago (`build_exe.optimize = 1`). Esto evita activar comprobaciones de depuración del código fuente que el ejecutable oficial no incluye. El registro muestra `DARWIN_INFO:python_optimize=1`. El cambio se limita a ese proceso; no elimina las validaciones de entrada de Darwin ni modifica el core, los YAML o los APWorld.
+
 ## APWorlds
 
 La importación está diseñada para archivos comunitarios/release reales:
