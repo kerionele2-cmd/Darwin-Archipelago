@@ -81,6 +81,14 @@ La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No 
 
 Para actualizar una copia que ya tiene **INICIAR.bat** y la carpeta **Darwin**, descarga [solo los archivos de esta actualización](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/mejoras_panel_sesiones.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
 
+## Administrador de Darwin
+
+Una cuenta puede tener los mismos permisos que el organizador en todas las partidas, aunque las haya creado otra persona. Con el bot apagado, abre **Configuración**, pega su ID numérico en **Tu ID de Discord (administrador)**, guarda y enciende Darwin. También se puede configurar mediante `DISCORD_ADMIN_USER_ID` en `.env`; déjalo vacío para desactivar este acceso.
+
+Esa cuenta puede generar y detener partidas, configurar y administrar sus salas, asignar o eliminar archivos, gestionar participantes, cerrar sesiones y hacer release de cualquier slot. Cada partida conserva su creador y sus participantes originales. Los demás usuarios mantienen sus permisos habituales. Los hints siguen limitados a los slots propios, igual que para el organizador.
+
+Para copiar el ID: Discord → **Ajustes de usuario → Avanzado → Modo desarrollador**; después, clic derecho en el perfil → **Copiar ID de usuario**. El acceso depende del número de cuenta y se aplica también a las sesiones ya guardadas al reiniciar Darwin.
+
 ## Sesiones y archivos desde el panel
 
 La pestaña **Sesiones** muestra las partidas en preparación, generadas, con sala creada y cerradas. Al seleccionar una, aparecen sus YAML y APWorld, el jugador/juego y si su copia local está presente o falta. Se actualiza cada tres segundos sin cargar los worlds ni leer los paquetes grandes. **Sala creada** indica que la sala está guardada; no confirma que el servidor remoto esté conectado.

@@ -119,16 +119,27 @@ def require_thread(interaction: discord.Interaction) -> tuple[discord.Thread, st
 
 
 def is_organizer(key: str, user_id: int) -> bool:
-    event = store.event(key) or {}
+    # Old buttons and modals may outlive their session. A configured administrator
+    # receives organizer authority only for a real, live local session.
+    if key in _cleaning_sessions or store.is_deleted(key) or not store.exists(key):
+        return False
+    event = store.event(key)
+    if not isinstance(event, dict) or not event:
+        return False
     try:
-        return int(event.get("creator_user_id", 0)) == int(user_id)
-    except Exception:
+        uid = int(user_id)
+        if uid <= 0:
+            return False
+        if config.discord_admin_user_id == uid:
+            return True
+        return int(event.get("creator_user_id", 0)) == uid
+    except (TypeError, ValueError):
         return False
 
 
 def require_organizer(key: str, user_id: int) -> None:
     if not is_organizer(key, user_id):
-        raise StateError("Solo el organizador de esta partida puede hacer eso.")
+        raise StateError("Solo el organizador de esta partida o el administrador de Darwin puede hacer eso.")
 
 
 def participant_has_inputs(key: str, user_id: int) -> bool:

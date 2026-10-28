@@ -169,12 +169,13 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from bot_runner import runtime_environment
+    from config import parse_admin_user_id
     from dotenv import set_key
 
     window = tk.Toplevel(parent) if parent is not None else tk.Tk()
-    window.title('Preparar Darwin')
-    window.geometry('640x450')
-    window.minsize(580, 420)
+    window.title('Configuración de Darwin' if force else 'Preparar Darwin')
+    window.geometry('740x590')
+    window.minsize(680, 560)
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill='both', expand=True)
     ttk.Label(frame, text='Bienvenido a Darwin', font=('Segoe UI', 18, 'bold')).pack(anchor='w')
@@ -245,7 +246,8 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     import_button = ttk.Button(frame, text='Importar instalacion anterior', command=choose_import)
     import_button.pack(anchor='w', pady=(0, 12))
     ttk.Separator(frame).pack(fill='x', pady=5)
-    ttk.Label(frame, text='O configura un bot por primera vez:').pack(anchor='w', pady=8)
+    ttk.Label(frame, text='Configuración de la instalación:' if force else
+              'O configura un bot por primera vez:').pack(anchor='w', pady=8)
     values = runtime_environment(root)
     entries = {}
     form = ttk.Frame(frame)
@@ -254,12 +256,21 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     for row, (name, label) in enumerate((
         ('DISCORD_TOKEN', 'Token de Discord'), ('DISCORD_GUILD_ID', 'ID del servidor'),
         ('ARCHIPELAGO_LOBBY_CHANNEL_ID', 'ID del canal del bot'), ('OPERATOR_NAME', 'Tu nombre'),
+        ('DISCORD_ADMIN_USER_ID', 'Tu ID de Discord (administrador)'),
     )):
         ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', padx=(0, 10), pady=4)
         value = tk.StringVar(value=values.get(name, ''))
         ttk.Entry(form, textvariable=value, show='*' if name == 'DISCORD_TOKEN' else '').grid(
             row=row, column=1, sticky='ew', pady=4)
         entries[name] = value
+    ttk.Label(
+        frame,
+        text='Esa cuenta tendrá los permisos del organizador en todas las sesiones. '
+             'Déjalo vacío para usar solo el organizador de cada partida.\n'
+             'Para copiar tu ID: Discord → Ajustes de usuario → Avanzado → Modo desarrollador; '
+             'después, clic derecho en tu perfil → Copiar ID de usuario.',
+        wraplength=620,
+    ).pack(anchor='w', pady=(8, 0))
 
     def save():
         if not entries['DISCORD_TOKEN'].get().strip():
@@ -270,6 +281,11 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
             if value and not value.isdigit():
                 messagebox.showerror('Configuracion', 'Los IDs del servidor y canal deben ser numeros.', parent=window)
                 return
+        try:
+            parse_admin_user_id(entries['DISCORD_ADMIN_USER_ID'].get().strip())
+        except (RuntimeError, ValueError) as exc:
+            messagebox.showerror('Configuración', str(exc), parent=window)
+            return
         path = root / '.env'
         if not path.exists():
             shutil.copyfile(root / '.env.example', path)
@@ -280,7 +296,7 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
 
     save_button = ttk.Button(frame, text='Guardar y abrir el panel', command=save)
     save_button.pack(anchor='e', pady=12)
-    ttk.Label(frame, textvariable=status, wraplength=580).pack(anchor='w')
+    ttk.Label(frame, textvariable=status, wraplength=620).pack(anchor='w')
     window.protocol('WM_DELETE_WINDOW', close)
     if parent is None:
         window.mainloop()

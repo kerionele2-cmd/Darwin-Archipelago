@@ -29,6 +29,19 @@ def _optional_id(name: str) -> int | None:
         raise RuntimeError(f"{name} debe ser un ID numérico de Discord (valor actual: {raw!r}).") from None
 
 
+def parse_admin_user_id(raw: str) -> int | None:
+    """Validate the optional, explicitly configured Discord administrator."""
+    value = raw.strip()
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit():
+        raise RuntimeError("El ID del administrador debe ser el número de usuario copiado de Discord.")
+    # Check the length first so arbitrary input cannot reach int's digit limit.
+    if len(value) > 20 or not 0 < int(value) < 2**64:
+        raise RuntimeError("El ID del administrador debe ser un ID de usuario válido de Discord.")
+    return int(value)
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.getenv(name, "").strip().casefold()
     if not raw:
@@ -63,6 +76,7 @@ class Config:
     archipelago_host_cooldown_seconds: int
     operator_name: str
     lobby_create_panel: bool
+    discord_admin_user_id: int | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -100,4 +114,5 @@ class Config:
             operator_name=(os.getenv("OPERATOR_NAME", "").strip() or socket.gethostname())[:60],
             # El panel con el botón "Crear Archipelago" ya no se publica por defecto (usa /archipelago create).
             lobby_create_panel=_bool("LOBBY_CREATE_PANEL", False),
+            discord_admin_user_id=parse_admin_user_id(os.getenv("DISCORD_ADMIN_USER_ID", "")),
         )
