@@ -19,6 +19,30 @@ from runtime_common import (
 )
 
 
+def run_with_diagnostics(action=None, *, interval: float = 120.0) -> int:
+    """Read-only stack snapshots keep silent imports/CPU waits diagnosable."""
+    import faulthandler
+
+    print("DARWIN_STAGE:runner_start", flush=True)
+    print(f"DARWIN_INFO:python_optimize={sys.flags.optimize}", flush=True)
+    armed = False
+    try:
+        try:
+            faulthandler.dump_traceback_later(interval, repeat=True, file=sys.stderr)
+            armed = True
+            print(
+                "DARWIN_INFO:diagnostic_stack=enabled; una traza periódica muestra dónde espera el proceso. "
+                "El texto Timeout de esas trazas es diagnóstico: no cancela la generación.",
+                flush=True,
+            )
+        except (RuntimeError, OSError, ValueError):
+            print("DARWIN_INFO:diagnostic_stack=unavailable", flush=True)
+        return (main if action is None else action)()
+    finally:
+        if armed:
+            faulthandler.cancel_dump_traceback_later()
+
+
 def _crc32_file(path: Path) -> str:
     crc = 0
     with path.open("rb") as fh:
@@ -297,14 +321,16 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
 
     project_dir = Path(__file__).resolve().parent
+    print("DARWIN_STAGE:checking_local_files", flush=True)
     _prepare_dk64_rom(ap_dir, project_dir, list(args.override_world))
     _prepare_oot_rom(ap_dir, user_dir, project_dir, players)
 
+    print("DARWIN_STAGE:preparing_dependencies", flush=True)
     dependency_notes = prime_known_apworld_dependencies(user_dir)
+    print("DARWIN_STAGE:loading_runtime", flush=True)
     hidden = configure_runtime(ap_dir, user_dir, set(args.override_world))
     restore_dialogs = _install_noninteractive_dialog_guard()
     print("DARWIN_INFO:noninteractive_dialog_guard=enabled", flush=True)
-    print(f"DARWIN_INFO:python_optimize={sys.flags.optimize}", flush=True)
     print("DARWIN_STAGE:runtime_ready", flush=True)
     if hidden:
         print("DARWIN_INFO:hidden_builtin_worlds=" + ",".join(sorted(hidden)), flush=True)
@@ -362,4 +388,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_with_diagnostics())

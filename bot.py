@@ -52,6 +52,10 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("darwin-remake")
+try:
+    log.info("Versión de Darwin: %s", (ROOT / "VERSION.txt").read_text(encoding="utf-8").splitlines()[0])
+except (OSError, UnicodeError, IndexError):
+    log.info("Versión de Darwin: sin archivo VERSION.txt válido")
 log.info("Administrador de Darwin: %s", config.discord_admin_user_id or "sin configurar")
 
 # Attachments are Message Content data in Discord. This intent is ALWAYS enabled;
@@ -1675,6 +1679,7 @@ async def run_generation(thread: discord.Thread, key: str, *, panel: discord.Mes
         if interaction: await interaction.followup.send("⏳ Ya hay una generación en curso en este Archi.", ephemeral=True)
         return
     _generation_starting.add(key)
+    log.info("Solicitud de generación para %s; comprobando los archivos de la partida.", key)
     _hint_catalog_failures.pop(key, None)
     old_catalog_task = hint_catalog_tasks.pop(key, None)
     task = asyncio.current_task()

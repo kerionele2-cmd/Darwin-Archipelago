@@ -1,0 +1,23 @@
+PROGRESO Y DIAGNÓSTICO DE GENERACIÓN — DARWIN 1.3.10
+
+1. Pulsa Detener generación si el intento anterior sigue abierto. Después
+   pulsa APAGAR y cierra el panel.
+2. Combina la carpeta Darwin del ZIP con tu carpeta Darwin existente y acepta
+   reemplazar todos los archivos. No borres la carpeta anterior.
+3. Abre INICIAR.bat, enciende y vuelve a iniciar la generación.
+
+El registro de arranque debe indicar Darwin 1.3.10. CMD / Consola mostrará la
+solicitud, el proceso creado y la salida del generador desde el principio.
+El panel indicará la última fase confirmada, sin saltar al 30% por silencio.
+El generador deja de heredar la entrada reservada al supervisor del panel,
+para que una pregunta de consola no espere indefinidamente en ese canal.
+
+Cada dos minutos se escribe una traza con el punto de ejecución de Python.
+El texto Timeout de esas trazas es informativo: no cancela la generación.
+Si vuelve a quedarse esperando, copia CMD / Consola después de dos minutos
+de ese intento para identificar dónde está esperando.
+
+Esta actualización corrige el indicador y permite investigar el bloqueo;
+no supone que ya se haya identificado el fallo concreto de esa partida.
+Se conservan .env, data, los YAML/APWorld, permisos y sesiones.
+Si usas archivos sueltos, copia el contenido de Darwin junto a tu bot.py.

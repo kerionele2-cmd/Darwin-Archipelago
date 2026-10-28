@@ -23,9 +23,26 @@ _LOG_HEAD_BYTES = 256 * 1024
 _LOG_TAIL_BYTES = 8 * 1024 * 1024
 _CONSOLE_CHUNK_BYTES = 16 * 1024
 console_log = logging.getLogger("darwin.generacion")
+GENERATION_READ_POLL_SECONDS = 5.0
+GENERATION_SILENCE_NOTICE_SECONDS = 60.0
 _STAGE_MARKERS = (
-    ("DARWIN_STAGE:runtime_ready", 22, "APWorlds cargados"),
-    ("DARWIN_STAGE:generate_start", 30, "Generando multiworld {spoiler}"),
+    ("DARWIN_STAGE:runner_start", 18, "Arrancando el generador de Archipelago"),
+    ("DARWIN_STAGE:checking_local_files", 20, "Comprobando archivos locales requeridos"),
+    ("DARWIN_STAGE:preparing_dependencies", 21, "Preparando dependencias de los juegos"),
+    ("DARWIN_STAGE:loading_runtime", 22, "Preparando el runtime de Archipelago"),
+    ("DARWIN_STAGE:runtime_ready", 24, "Runtime de Archipelago preparado"),
+    ("DARWIN_STAGE:generate_start", 30, "Cargando juegos de Archipelago {spoiler}"),
+    ("Creating MultiWorld.", 36, "Creando regiones y ubicaciones"),
+    ("Creating Items.", 42, "Creando los objetos de los jugadores"),
+    ("Calculating Access Rules.", 48, "Calculando las reglas de acceso"),
+    ("Running Item Plando.", 52, "Aplicando la configuración de plando"),
+    ("Running Pre Main Fill.", 56, "Preparando el reparto de objetos"),
+    ("Filling the multiworld with ", 62, "Repartiendo los objetos del multiworld"),
+    ("Running pre-output steps.", 74, "Preparando los resultados"),
+    ("Beginning output...", 80, "Creando archivos de salida"),
+    ("Generating output files (", 84, "Generando archivos de los jugadores"),
+    ("Calculating playthrough.", 88, "Calculando el recorrido de la seed"),
+    ("Creating final archive at ", 92, "Creando el ZIP de la seed"),
     ("DARWIN_STAGE:generate_complete", 94, "Empaquetando resultado"),
 )
 
@@ -193,6 +210,9 @@ class GenerationEngine:
         process = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(Path(__file__).resolve().parent),
+            # The desktop supervisor reserves the bot's stdin as its lifetime
+            # pipe. Workers must never inherit it or wait for console input.
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=self._env(),
@@ -279,15 +299,18 @@ class GenerationEngine:
         # Pin exactly level 1: an inherited -OO environment would also discard
         # docstrings that community worlds may use. The bot itself stays normal.
         generation_env["PYTHONOPTIMIZE"] = "1"
+        console_log.info("Generación %s: iniciando el proceso de Archipelago (optimización 1).", key)
         process = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(Path(__file__).resolve().parent),
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=generation_env,
             limit=8 * 1024 * 1024,
         )
         self._active_processes[key] = process
+        console_log.info("Generación %s: proceso creado, PID %s; esperando su primera salida.", key, process.pid)
         assert process.stdout is not None
         started = time.monotonic()
         # Buffer acotado: un multi grande puede escribir cientos de MB de log. Se conserva el
@@ -299,6 +322,8 @@ class GenerationEngine:
         last_activity = started
         last_wait_notice = started
         stage_seen: set[str] = set()
+        current_percent = 18
+        current_label = "Esperando la primera salida del generador"
 
         # Some community worlds can spend several minutes doing CPU-heavy work
         # without writing anything to stdout. Silence is therefore not proof that
@@ -307,7 +332,7 @@ class GenerationEngine:
         # multiworlds. Keep a generous hard cap for genuinely stuck processes, but
         # never terminate only because stdout is quiet.
         hard_timeout = max(float(self.config.generation_timeout_seconds), 3600.0)
-        read_poll = 5.0
+        read_poll = GENERATION_READ_POLL_SECONDS
 
         while True:
             self._check_cancelled(key)
@@ -330,15 +355,21 @@ class GenerationEngine:
 
             # Keep the Discord progress message informative during long silent
             # phases without treating the silence as an error.
-            if now - last_activity >= 60 and now - last_wait_notice >= 60:
+            if (now - last_activity >= GENERATION_SILENCE_NOTICE_SECONDS
+                    and now - last_wait_notice >= GENERATION_SILENCE_NOTICE_SECONDS):
                 last_wait_notice = now
+                console_log.info(
+                    "Generación %s: %s; %.0f s transcurridos, %.0f s sin salida. "
+                    "Que el proceso siga abierto no confirma que avance.",
+                    key, current_label, now - started, now - last_activity,
+                )
                 if progress:
                     elapsed_min = max(1, int((now - started) // 60))
                     silent_min = max(1, int((now - last_activity) // 60))
                     await progress(
-                        30,
-                        f"Generando multiworld {'con spoiler' if spoiler else 'sin spoiler'} · {elapsed_min} min transcurridos · "
-                        f"sin nueva salida {silent_min} min · proceso activo (sin diálogos interactivos)",
+                        current_percent,
+                        f"{current_label} · {elapsed_min} min transcurridos · "
+                        f"sin nueva salida {silent_min} min · avance sin confirmar; revisa CMD / Consola",
                     )
 
             try:
@@ -366,8 +397,11 @@ class GenerationEngine:
                 for marker, pct, label in _STAGE_MARKERS:
                     if marker not in stage_seen and marker.encode() in scan:
                         stage_seen.add(marker)
-                        if progress:
-                            await progress(pct, label.format(spoiler="con spoiler" if spoiler else "sin spoiler"))
+                        if pct >= current_percent:
+                            current_percent = pct
+                            current_label = label.format(spoiler="con spoiler" if spoiler else "sin spoiler")
+                            if progress:
+                                await progress(current_percent, current_label)
                 tail = scan[-64:]
         rc = await process.wait()
         if self._active_processes.get(key) is process:
@@ -485,6 +519,14 @@ class GenerationEngine:
                 "Archipelago y la preparará sin abrir ventanas ocultas."
             )
 
+        # A console prompt cannot be answered through the desktop lifetime pipe.
+        if "EOFError: EOF when reading a line" in compact:
+            return (
+                "El generador intentó pedir una respuesta por consola. Darwin no puede contestar "
+                "preguntas interactivas desde Discord; revisa la pregunta y el módulo que la hizo "
+                "en CMD / Consola o en `generation_error.log`."
+            )
+
         # Exact player/YAML path from Generate.py diagnostics.
         m = re.search(r"File ([^\r\n]+?\.(?:yaml|yml))(?: document #\d+)? .*? is invalid", compact, re.I)
         if not m:
@@ -592,7 +634,7 @@ class GenerationEngine:
                 previous_signature = ""
                 for attempt in range(1, attempts + 1):
                     if progress:
-                        await progress(26, f"Generando {'con spoiler' if spoiler else 'sin spoiler'} · intento {attempt}/{attempts}")
+                        await progress(26, f"Arrancando el generador · intento {attempt}/{attempts}")
                     rc, log_text = await self._run_attempt(
                         key=key, players=players, user_dir=user_dir, out=out,
                         override_stems=override_stems, player_count=player_count,
@@ -712,6 +754,7 @@ class GenerationEngine:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(Path(__file__).resolve().parent),
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=self._env(),

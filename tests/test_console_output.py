@@ -49,7 +49,7 @@ class GenerationConsoleTests(unittest.IsolatedAsyncioTestCase):
                 text = "\n".join(logs.output)
                 self.assertIn("Generación 123-456", text)
                 self.assertIn("offline generator diagnostic", text)
-                progress.assert_awaited_once_with(22, "APWorlds cargados")
+                progress.assert_awaited_once_with(24, "Runtime de Archipelago preparado")
                 self.assertNotIn("123-456", engine._active_processes)
         finally:
             if task is not None and not task.done():

@@ -117,6 +117,12 @@ La revisión espera a que termine cualquier generación y conserva las partidas 
 
 ## Progreso y aviso de partida lista
 
+El progreso conserva la última fase confirmada por el generador: preparación, carga de juegos, regiones, objetos, reglas, reparto y creación del ZIP. Un proceso silencioso no salta automáticamente al 30% ni se presenta como si estuviera avanzando. **CMD / Consola** registra la solicitud, la creación del proceso y sus mensajes desde el arranque.
+
+Los procesos de generación y lectura de hints no heredan la entrada reservada a la supervisión del panel. Una pregunta por consola recibe fin de entrada y se informa como un error interactivo, en lugar de esperar indefinidamente una respuesta que Discord no puede enviar.
+
+El generador escribe una traza de diagnóstico cada dos minutos para poder identificar una importación, espera o cálculo silencioso. El texto `Timeout` de esa traza no cancela la generación ni indica por sí solo un error. La traza no incluye los valores de las variables. Si una partida no avanza, guarda o copia la salida de **CMD / Consola** después de iniciar ese intento; el registro de arranque del bot por sí solo no muestra la causa.
+
 La tarjeta original del Archi muestra la barra de generación y, cuando la sala está lista, su servidor, enlace y tracker. El panel del hilo queda fijado. Discord mantiene los mensajes en orden cronológico: fijar el panel y actualizar la tarjeta inicial permite encontrar la información al entrar sin buscarla entre los mensajes recientes.
 
 Un refresco o un nuevo fijado conserva la barra y el botón **Detener generación** mientras la generación sigue activa. Si se pulsa un botón de un mensaje antiguo, el progreso se muestra en el panel guardado y fijado de la partida.
