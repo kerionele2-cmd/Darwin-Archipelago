@@ -35,3 +35,18 @@ class StatusReleaseTests(unittest.TestCase):
             self.assertEqual(self.release(), "panel marcado como apagado")
         self.assertEqual([c.args[0] for c in request.call_args_list], ["GET", "PATCH"])
         self.assertIn("APAGADO", request.call_args_list[-1].args[3]["embeds"][0]["title"])
+
+    def test_previous_supervisor_cannot_mark_a_new_local_instance_offline(self):
+        with patch('status_panel._http_json') as request:
+            result = release_panel(token='offline-test', channel_id=456, state_path=self.path,
+                                   operator='offline test', expected_instance='older-instance')
+        self.assertEqual(result, 'el panel ya no era de esta copia')
+        request.assert_not_called()
+
+    def test_claim_changed_during_get_does_not_patch_a_new_launch(self):
+        def replaced(*args, **kwargs):
+            self.path.write_text(json.dumps({'message_id': 123, 'instance_id': 'new'}))
+            return {'embeds': [online_embed('test', 'own', 0)]}
+        with patch('status_panel._http_json', side_effect=replaced) as request:
+            self.assertEqual(self.release(), 'el panel ya no era de esta copia')
+        self.assertEqual(request.call_count, 1)

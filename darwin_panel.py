@@ -2,7 +2,7 @@
 
 - ENCENDER: arranca bot.py en segundo plano y muestra su registro aquí.
 - APAGAR: lo apaga con calma y avisa "apagado" en el canal del lobby.
-- Cerrar la ventana con el bot encendido: pregunta, lo apaga y avisa igual.
+- Cerrar la ventana: apaga el bot y avisa igual; el supervisor cubre cierres forzados.
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ class App:
         self.runner = BotRunner(ROOT)
         self.env = self.runner.environment
         self.stopping = False
+        self._closing = False
         self._session_updates: queue.Queue[tuple[Path, SessionSnapshot]] = queue.Queue()
         self._sessions_loading = False
         self._next_session_refresh = 0.0
@@ -462,17 +463,22 @@ class App:
     def _stop_worker(self) -> None:
         stopped = self.runner.stop()
         result = self._announce_off() if stopped else "el proceso sigue activo"
-        self.root.after(0, lambda: self._after_stop(result, stopped))
+        try:
+            self.root.after(0, lambda: self._after_stop(result, stopped))
+        except (RuntimeError, tk.TclError):
+            pass  # The closing window already waited for the same runner stop.
 
-    def _announce_off(self) -> str:
+    def _announce_off(self, *, environment=None, data_dir=None, expected_instance=None) -> str:
         """Garantiza el aviso 🔴 aunque el bot haya muerto sin avisar (no pisa el panel de otra copia)."""
-        channel = self.env.get("ARCHIPELAGO_LOBBY_CHANNEL_ID", "")
-        data_dir = self.runner.data_dir
+        environment = self.env if environment is None else environment
+        channel = environment.get("ARCHIPELAGO_LOBBY_CHANNEL_ID", "")
+        data_dir = self.runner.data_dir if data_dir is None else data_dir
         return release_panel(
-            token=self.env.get("DISCORD_TOKEN", ""),
+            token=environment.get("DISCORD_TOKEN", ""),
             channel_id=int(channel) if channel.isdigit() else None,
             state_path=data_dir / "status_panel.json",
-            operator=self.env.get("OPERATOR_NAME") or "este PC",
+            operator=environment.get("OPERATOR_NAME") or "este PC",
+            expected_instance=expected_instance or getattr(self.runner, "instance_id", None),
         )
 
     def _after_stop(self, result: str, stopped: bool = True) -> None:
@@ -499,16 +505,26 @@ class App:
                     "Pídele que la apague y vuelve a intentar. Si se cayó, espera 3 minutos.")
             elif code not in (0, None):
                 self.write(f"— Darwin se detuvo con código {code}. Revisa el registro de arriba. —")
+            if code != CONFLICT_EXIT_CODE and getattr(self.runner, "instance_id", None):
+                # Also repair the status if Task Manager killed the supervisor
+                # while this panel survived. Capture the old identity before
+                # the user can start a new instance from this window.
+                threading.Thread(target=self._announce_off, kwargs={
+                    "environment": dict(self.env), "data_dir": self.runner.data_dir,
+                    "expected_instance": self.runner.instance_id,
+                }, daemon=True).start()
         self.render()
         self.root.after(300, self.tick)
 
     def on_close(self) -> None:
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
         if self.runner.running:
-            if not messagebox.askyesno("Darwin Panel", "Darwin está encendido.\n¿Apagarlo y cerrar la ventana?"):
-                return
             self.badge.configure(text="APAGANDO…", bg="#d68910")
-            self.root.update()
+            self.root.update_idletasks()
             if not self.runner.stop():
+                self._closing = False
                 messagebox.showerror("Darwin Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
                 self.render()
                 return
@@ -516,7 +532,13 @@ class App:
         self.root.destroy()
 
     def run(self) -> None:
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            # Covers destroy(), a closed main loop and exceptions that bypass
+            # WM_DELETE_WINDOW. Hard process termination is covered by the pipe.
+            if self.runner.running and self.runner.stop():
+                self._announce_off()
 
 
 if __name__ == "__main__":

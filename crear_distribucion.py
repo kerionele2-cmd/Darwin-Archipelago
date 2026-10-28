@@ -19,7 +19,7 @@ APP_DIRECTORY = "Darwin"
 LAUNCHER = "INICIAR.bat"
 APP_MODULES = (
     "ap_client.py", "archipelago_webhost.py", "bootstrap_archipelago.py",
-    "bot.py", "bot_runner.py", "config.py", "darwin_panel.py",
+    "bot.py", "bot_runner.py", "bot_supervisor.py", "process_lifetime.py", "config.py", "darwin_panel.py",
     "diagnosticar_salas.py", "event_utils.py", "generation.py", "hint_parser.py",
     "iniciar_darwin.py", "ingest.py", "multidata_reader.py",
     "native_generate_runner.py", "oneshot_text_client.py", "preflight_runner.py",

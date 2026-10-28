@@ -3458,7 +3458,8 @@ async def ensure_lobby_panel():
     state_path.write_text(json.dumps({"message_id":msg.id}),encoding="utf-8")
 
 
-status_panel=StatusPanel(token=config.discord_token,channel_id=config.lobby_channel_id,state_path=config.data_dir/"status_panel.json",operator=config.operator_name)
+status_panel=StatusPanel(token=config.discord_token,channel_id=config.lobby_channel_id,state_path=config.data_dir/"status_panel.json",operator=config.operator_name,
+                         instance_id=os.getenv("DARWIN_MANAGED_INSTANCE_ID") or None)
 _status_conflict=False
 
 
@@ -3571,12 +3572,11 @@ async def on_ready():
         asyncio.create_task(panel_action_watcher(), name="panel-actions")
         asyncio.create_task(ensure_lobby_panel() if config.lobby_create_panel else remove_lobby_panel())
         asyncio.create_task(status_heartbeat())
-        try:(config.data_dir/"stop.request").unlink(missing_ok=True)
-        except OSError:pass
-        asyncio.create_task(stop_watcher())
 
 
 async def setup_hook():
+    # Watch shutdown while commands sync/connect too, before on_ready fires.
+    asyncio.create_task(stop_watcher(), name="desktop-stop")
     bot.add_view(EventParticipationView())
     bot.add_view(SessionView())
     bot.add_view(CreateArchipelagoView())

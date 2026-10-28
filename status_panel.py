@@ -58,7 +58,7 @@ def offline_embed(operator: str, now: float) -> dict:
         "title": "🔴 Darwin está APAGADO",
         "description": (
             f"Se apagó <t:{ts}:R> (lo tenía encendido **{operator}**).\n\n"
-            "**Los comandos y botones de Darwin NO van a responder** hasta que alguien lo encienda con `start.bat`."
+            "**Los comandos y botones de Darwin NO van a responder** hasta que alguien lo encienda con `INICIAR.bat`."
         ),
         "color": _RED,
         "footer": {"text": f"{_FOOTER_PREFIX}-"},
@@ -80,12 +80,12 @@ def foreign_instance_alive(title: str | None, footer_text: str | None, last_beat
 
 
 class StatusPanel:
-    def __init__(self, *, token: str, channel_id: int | None, state_path: Path, operator: str):
+    def __init__(self, *, token: str, channel_id: int | None, state_path: Path, operator: str, instance_id: str | None = None):
         self.token = token
         self.channel_id = channel_id
         self.state_path = state_path
         self.operator = operator
-        self.instance_id = new_instance_id()
+        self.instance_id = instance_id or new_instance_id()
         self.message_id: int | None = None
         self.armed = False
         self._offline_sent = False
@@ -186,7 +186,8 @@ def _http_json(method: str, path: str, token: str, body: dict | None = None, tim
     return json.loads(raw) if raw else None
 
 
-def release_panel(*, token: str, channel_id: int | None, state_path: Path, operator: str, timeout: float = 6.0) -> str:
+def release_panel(*, token: str, channel_id: int | None, state_path: Path, operator: str, timeout: float = 6.0,
+                  expected_instance: str | None = None) -> str:
     """Marca el panel 🔴 SOLO si todavía pertenece a la instancia que guardó este PC.
 
     Lo usa la app de escritorio al apagar/cerrar: sirve aunque el bot haya muerto sin avisar, y no
@@ -197,6 +198,8 @@ def release_panel(*, token: str, channel_id: int | None, state_path: Path, opera
         message_id, instance = int(state["message_id"]), str(state["instance_id"])
     except Exception:
         return "sin panel propio"
+    if expected_instance is not None and instance != expected_instance:
+        return "el panel ya no era de esta copia"
     if not channel_id:
         return "sin canal de lobby"
     path = f"/channels/{channel_id}/messages/{message_id}"
@@ -207,6 +210,10 @@ def release_panel(*, token: str, channel_id: int | None, state_path: Path, opera
         if footer == f"{_FOOTER_PREFIX}-" and embeds and "APAGADO" in (embeds[0].get("title") or ""):
             return "el panel ya estaba marcado como apagado"
         if footer != f"{_FOOTER_PREFIX}{instance}":
+            return "el panel ya no era de esta copia"
+        # A newer local launch may have claimed the panel during the GET.
+        current = json.loads(state_path.read_text(encoding="utf-8"))
+        if str(current.get("instance_id")) != instance:
             return "el panel ya no era de esta copia"
         _http_json("PATCH", path, token, {"embeds": [offline_embed(operator, time.time())]}, timeout=timeout)
         return "panel marcado como apagado"

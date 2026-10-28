@@ -93,6 +93,12 @@ Esa cuenta puede generar y detener partidas, configurar y administrar sus salas,
 
 Para copiar el ID: Discord → **Ajustes de usuario → Avanzado → Modo desarrollador**; después, clic derecho en el perfil → **Copiar ID de usuario**. El acceso depende del número de cuenta y se aplica también a las sesiones ya guardadas al reiniciar Darwin.
 
+## Cierre del panel
+
+Cerrar la ventana apaga Darwin automáticamente. También se detiene cuando termina el bucle de la ventana por un error. El panel conserva una conexión privada con un proceso auxiliar: si finalizas el panel desde el Administrador de tareas, ese auxiliar detecta el cierre, pide apagar el bot y termina sus procesos si no responde. En Windows, el bot y sus generaciones quedan en un grupo del sistema que se cierra también si finalizas el auxiliar. Solo afecta a los procesos de esa ejecución; no finaliza otras aplicaciones Python.
+
+El apagado conserva las partidas y los archivos. Después de detener el bot se intenta marcar su estado como **APAGADO** en Discord, comprobando que el mensaje todavía pertenezca a esa ejecución. Si se corta la luz o no hay conexión, el equipo no puede actualizar ese mensaje; la hora de última señal permite reconocer que quedó antiguo. El supervisor no enciende ni reinicia el bot automáticamente.
+
 ## Sesiones y archivos desde el panel
 
 La pestaña **Sesiones** muestra las partidas en preparación, generadas, con sala creada y cerradas. Al seleccionar una, aparecen sus YAML y APWorld, el jugador/juego y si su copia local está presente o falta. Se actualiza cada tres segundos sin cargar los worlds ni leer los paquetes grandes. **Sala creada** indica que la sala está guardada; no confirma que el servidor remoto esté conectado.

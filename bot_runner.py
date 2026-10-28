@@ -55,6 +55,8 @@ class BotRunner:
         self._lines_lock = threading.Lock()
         self._dropped_lines = 0
         self._ready_seen = threading.Event()
+        self._stop_lock = threading.Lock()
+        self.instance_id: str | None = None
 
     # --- rutas ---
     def python_path(self) -> Path:
@@ -68,6 +70,9 @@ class BotRunner:
             raise RunnerError("No existe .env. Copia .env.example a .env y configura DISCORD_TOKEN.")
         if not (self.project_dir / "bot.py").exists():
             raise RunnerError("No encuentro bot.py en esta carpeta.")
+        for helper in ("bot_supervisor.py", "process_lifetime.py"):
+            if not (self.project_dir / helper).is_file():
+                raise RunnerError(f"Falta {helper}. Reemplaza todos los archivos incluidos en la actualización.")
 
     # --- ciclo de vida ---
     def start(self) -> None:
@@ -77,18 +82,22 @@ class BotRunner:
         self.environment = runtime_environment(self.project_dir)
         self.data_dir = self._explicit_data_dir or resolve_data_dir(self.project_dir, self.environment)
         self.stop_file.unlink(missing_ok=True)  # una petición vieja no debe apagar la copia nueva
+        self.instance_id = os.urandom(4).hex()
         env = dict(self.environment, DATA_DIR=str(self.data_dir),
-                   PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+                   PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
+                   DARWIN_MANAGED_INSTANCE_ID=self.instance_id)
         kwargs: dict = {}
         if os.name == "nt":
             # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         self.proc = subprocess.Popen(
-            [str(self.python_path()), "-u", "bot.py"],
+            [str(self.python_path()), "-u", "bot_supervisor.py"],
             cwd=str(self.project_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
+            # Only this panel owns the write end. Terminating it closes the
+            # pipe and makes the supervisor stop its exact bot process tree.
+            stdin=subprocess.PIPE,
             env=env,
             text=True,
             encoding="utf-8",
@@ -140,6 +149,7 @@ class BotRunner:
             self.state = "on"
         if self.proc is not None and self.proc.poll() is not None and self._lines.empty():
             self.exit_code = self.proc.returncode
+            self._close_owner_pipe(self.proc)
             self.proc = None
             self.state = "off"
         return lines
@@ -148,10 +158,25 @@ class BotRunner:
     def stop_file(self) -> Path:
         return self.data_dir / STOP_FILE_NAME
 
-    def stop(self, grace_seconds: float = 12.0) -> bool:
+    @staticmethod
+    def _close_owner_pipe(proc) -> None:
+        stream = getattr(proc, "stdin", None)
+        if stream is not None:
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+
+    def stop(self, grace_seconds: float = 20.0) -> bool:
+        with self._stop_lock:
+            return self._stop(grace_seconds)
+
+    def _stop(self, grace_seconds: float) -> bool:
         """Pide al bot que se apague solo (así cierra bien y avisa "apagado"); si no responde, lo mata."""
         proc = self.proc
         if proc is None or proc.poll() is not None:
+            if proc is not None:
+                self._close_owner_pipe(proc)
             self.state = "off"
             return True
         self.state = "stopping"
@@ -178,6 +203,7 @@ class BotRunner:
             self.state = "on"
             return False
         self.exit_code = proc.returncode
+        self._close_owner_pipe(proc)
         self.state = "off"
         return True
 

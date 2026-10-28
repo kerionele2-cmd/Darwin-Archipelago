@@ -78,6 +78,9 @@ class RunnerConfigurationTests(unittest.TestCase):
         self.assertEqual(runner.data_dir, expected)
         self.assertEqual(launch.call_args.kwargs["env"]["DATA_DIR"], str(expected))
         self.assertEqual(Path(launch.call_args.kwargs["cwd"]), self.project)
+        self.assertEqual(launch.call_args.args[0][-1], 'bot_supervisor.py')
+        self.assertEqual(launch.call_args.kwargs['stdin'], subprocess.PIPE)
+        self.assertEqual(launch.call_args.kwargs['env']['DARWIN_MANAGED_INSTANCE_ID'], runner.instance_id)
         # Edits made while the bot is running must not redirect its stop request.
         self.write_env("DATA_DIR=unrelated\n")
         self.assertEqual(runner.stop_file, expected / "stop.request")
@@ -186,6 +189,33 @@ class PanelStopReportingTests(unittest.TestCase):
         app._announce_off.assert_not_called()
         app.root.destroy.assert_not_called()
         warning.assert_called_once()
+
+    def test_closing_window_stops_bot_without_a_confirmation_prompt(self):
+        app = self.make_app(True)
+        app.runner.running = True
+        app.badge = Mock()
+        with patch('darwin_panel.messagebox.askyesno') as confirmation:
+            app.on_close()
+        app.runner.stop.assert_called_once()
+        app._announce_off.assert_called_once()
+        app.root.destroy.assert_called_once()
+        confirmation.assert_not_called()
+
+    def test_mainloop_exception_still_stops_owned_bot_before_returning(self):
+        app = self.make_app(True)
+        app.runner.running = True
+        app.root.mainloop.side_effect = RuntimeError('offline GUI failure')
+        with self.assertRaisesRegex(RuntimeError, 'offline GUI failure'):
+            app.run()
+        app.runner.stop.assert_called_once()
+        app._announce_off.assert_called_once()
+
+    def test_destroying_window_outside_close_handler_still_stops_bot(self):
+        app = self.make_app(True)
+        app.runner.running = True
+        app.run()
+        app.runner.stop.assert_called_once()
+        app._announce_off.assert_called_once()
 
 
 if __name__ == "__main__":
