@@ -34,23 +34,31 @@ class HintCatalogCancellationTests(unittest.IsolatedAsyncioTestCase):
             sys.executable, '-c', 'import time; time.sleep(30)',
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        store = SimpleNamespace(hint_catalog_path=Mock())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        archive = Path(temporary.name) / 'seed.zip'
+        archive.write_bytes(b'offline archive fixture')
+        store = SimpleNamespace(
+            hint_catalog_path=Mock(return_value=Path(temporary.name) / 'hint_catalog.json'), is_deleted=Mock(return_value=False),
+            generated_archive=Mock(return_value=archive),
+            load=Mock(return_value={'generation': {'archive': str(archive), 'created_at': 1.0}}),
+        )
         engine = GenerationEngine(SimpleNamespace(archipelago_dir=Path('.')), store)
         task = None
         try:
             with patch('generation.asyncio.create_subprocess_exec', AsyncMock(return_value=child)):
-                task = asyncio.create_task(engine.build_hint_catalog('123-456', Path('seed.zip')))
+                task = asyncio.create_task(engine.build_hint_catalog('123-456', archive))
                 for _ in range(100):
-                    if engine._active_processes.get('123-456') is child:
+                    if engine._hint_processes.get('123-456') is child:
                         break
                     await asyncio.sleep(0.01)
-                self.assertIs(engine._active_processes.get('123-456'), child)
+                self.assertIs(engine._hint_processes.get('123-456'), child)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(task, timeout=5)
             self.assertIsNotNone(child.returncode)
-            self.assertNotIn('123-456', engine._active_processes)
-            store.hint_catalog_path.assert_not_called()
+            self.assertNotIn('123-456', engine._hint_processes)
+            self.assertFalse((Path(temporary.name) / 'hint_catalog.json').exists())
         finally:
             if task is not None and not task.done():
                 task.cancel()

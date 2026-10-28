@@ -105,7 +105,11 @@ Un refresco o un nuevo fijado conserva la barra y el botón **Detener generació
 
 Darwin publica **«está listo para jugar»** en el hilo cuando dispone de la dirección y el puerto de conexión, tanto al generar automáticamente como al usar `/seed host`. El aviso es público y no menciona automáticamente a todos. Si la sala tarda en arrancar, el monitor comprueba la dirección y avisa cuando aparece el puerto.
 
-El catálogo de sugerencias de `/hint` se prepara cuando se usa su autocompletado. Que todavía esté pendiente es normal y no se anuncia como un fallo. La partida sigue disponible; escribir el nombre del item directamente no requiere ese catálogo. Solo un error real justifica una advertencia.
+En **`/hint`**, **slot** e **item** son obligatorios: elige primero tu jugador y después el objeto. Las sugerencias corresponden únicamente al slot seleccionado y a tus propios slots.
+
+El catálogo de objetos se prepara en segundo plano al crear o restaurar una sala. Se vincula al ZIP de esa generación para que una seed nueva no reutilice objetos o nombres de jugadores de la anterior. La primera consulta espera brevemente al lector; si tarda más, continúa preparando la lista para la siguiente consulta. Escribir el nombre exacto del item directamente sigue siendo posible.
+
+Si la lista está vacía, el organizador puede ejecutar **`/seed hints`** dentro del hilo para reconstruirla sin generar otra seed ni crear otra sala. El bot confirma el resultado o muestra el motivo del fallo. Si moviste la instalación, puede recuperar automáticamente el mismo ZIP dentro de `output` de esa sesión; no selecciona archivos de otras partidas. Los lectores se ejecutan de uno en uno para limitar el consumo al restaurar varias sesiones.
 
 Las tarjetas se actualizan cuando cambian su contenido o sus botones. Las actualizaciones simultáneas se agrupan para evitar ediciones repetidas. Si aparece **HTTP 429**, Discord ha pedido esperar: la biblioteca respeta esa espera y reintenta; ese aviso por sí solo no indica un fallo de generación.
 

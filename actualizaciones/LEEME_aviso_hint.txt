@@ -1,4 +1,4 @@
-CORRECCIÓN DEL AVISO DE HINT — DARWIN 1.3.3
+CORRECCIÓN DEL AVISO DE HINT — DARWIN 1.3.4
 
 El catálogo de sugerencias de /hint se prepara bajo demanda. Que todavía esté
 pendiente no significa que haya fallado. La versión anterior publicaba una
@@ -9,7 +9,7 @@ actual sigue siendo válida y no necesitas volver a generarla.
 
 1. Apaga el bot y cierra el panel.
 2. Combina la carpeta Darwin del ZIP con tu carpeta Darwin existente, aceptando
-   reemplazar bot.py, generation.py y VERSION.txt. No borres la carpeta anterior.
+   reemplazar los archivos del programa incluidos. No borres la carpeta anterior.
 3. Abre INICIAR.bat y pulsa ENCENDER.
 
 Si usas la distribución antigua con archivos sueltos, copia el contenido de la

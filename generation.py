@@ -7,14 +7,16 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
 
 from config import Config
-from storage import SessionStore
+from storage import SessionStore, StateError
 from runtime_common import missing_archipelago_runtime_files
+from multidata_reader import CATALOG_VERSION
 
 
 _LOG_HEAD_BYTES = 256 * 1024
@@ -64,6 +66,11 @@ class GenerationEngine:
         self._active_keys: set[str] = set()
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_processes: dict[str, asyncio.subprocess.Process] = {}
+        # Hint readers are optional and may run while the next seed is queued.
+        # Never replace the generator's process handle with a reader's handle.
+        self._hint_processes: dict[str, asyncio.subprocess.Process] = {}
+        self._hint_build_locks: dict[str, asyncio.Lock] = {}
+        self._hint_reader_lock = asyncio.Lock()
 
     def _prepare_workspace(self, key: str) -> tuple[Path, Path, Path, list[str], int]:
         runtime = self.store.runtime_dir(key)
@@ -637,7 +644,56 @@ class GenerationEngine:
             self._cancel_events.pop(key, None)
             self._active_keys.discard(key)
 
-    async def build_hint_catalog(self, key: str, archive: Path) -> dict:
+    def _catalog_source(self, key: str, archive: Path | None = None) -> dict | None:
+        if self.store.is_deleted(key):
+            return None
+        try:
+            current = self.store.generated_archive(key)
+            if current is None:
+                return None
+            current = current.resolve(strict=True)
+            if archive is not None and archive.resolve(strict=True) != current:
+                return None
+            stat = current.stat()
+            generation = self.store.load(key).get("generation", {})
+        except (OSError, ValueError, StateError):
+            return None
+        return {
+            "archive": str(current), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+            "generation_created_at": generation.get("created_at"),
+        }
+
+    @staticmethod
+    def _valid_hint_catalog(payload: object) -> bool:
+        if not isinstance(payload, dict) or payload.get("catalog_version") != CATALOG_VERSION:
+            return False
+        slots, games = payload.get("slots"), payload.get("games")
+        if not isinstance(slots, dict) or not slots or not isinstance(games, dict):
+            return False
+        return all(
+            isinstance(name, str) and bool(name.strip()) and isinstance(entry, dict)
+            and isinstance(entry.get("game"), str)
+            and isinstance(entry.get("items", []), list)
+            and isinstance(entry.get("fallback_items", []), list)
+            for name, entry in slots.items()
+        )
+
+    async def build_hint_catalog(self, key: str, archive: Path, *, force: bool = False) -> dict:
+        async with self._hint_build_locks.setdefault(key, asyncio.Lock()):
+            source = self._catalog_source(key, archive)
+            if source is None:
+                raise GenerationError("No encuentro el ZIP de la generación actual para preparar las sugerencias de hints.")
+            existing = self.hint_catalog(key)
+            if existing is not None and not force:
+                return existing
+            # Existing multiworlds can all be restored at startup. Keep optional
+            # readers serial instead of starting many large subprocesses at once.
+            async with self._hint_reader_lock:
+                if self._catalog_source(key, archive) != source:
+                    raise GenerationError("La generación cambió antes de preparar los hints; se descartó la lectura anterior.")
+                return await self._build_hint_catalog(key, archive, source)
+
+    async def _build_hint_catalog(self, key: str, archive: Path, source: dict) -> dict:
         self._check_cancelled(key)
         cmd = [
             sys.executable,
@@ -653,7 +709,7 @@ class GenerationEngine:
             env=self._env(),
             limit=8 * 1024 * 1024,
         )
-        self._active_processes[key] = proc
+        self._hint_processes[key] = proc
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=45)
         except asyncio.CancelledError:
@@ -663,8 +719,8 @@ class GenerationEngine:
             await self._terminate_process(proc)
             raise GenerationError("No pude construir el catálogo de hints a tiempo.")
         finally:
-            if self._active_processes.get(key) is proc:
-                self._active_processes.pop(key, None)
+            if self._hint_processes.get(key) is proc:
+                self._hint_processes.pop(key, None)
         self._check_cancelled(key)
         if proc.returncode != 0:
             detail = err.decode("utf-8", errors="replace")[-2000:]
@@ -673,15 +729,43 @@ class GenerationEngine:
             payload = json.loads(out.decode("utf-8"))
         except Exception as exc:
             raise GenerationError("El catálogo de hints generado no es JSON válido.") from exc
-        self.store.hint_catalog_path(key).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not self._valid_hint_catalog(payload):
+            raise GenerationError("El catálogo de hints no contiene una lista válida de slots y objetos.")
+        if self._catalog_source(key, archive) != source:
+            raise GenerationError("La generación cambió mientras se preparaban los hints; se descartó el catálogo anterior.")
+        payload["_source"] = source
+        target = self.store.hint_catalog_path(key)
+        temporary: Path | None = None
+        try:
+            # Use a unique same-directory file; a partial JSON must never become
+            # the live index, and failed reads must not overwrite a newer seed.
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix=".hint-catalog-", suffix=".tmp",
+                dir=target.parent, delete=False,
+            ) as output:
+                temporary = Path(output.name)
+                json.dump(payload, output, ensure_ascii=False, indent=2)
+            # No await between validation and replacement: session mutations
+            # share this event loop, so publication cannot race another seed.
+            if self._catalog_source(key, archive) != source:
+                raise GenerationError("La generación cambió mientras se preparaban los hints; se descartó el catálogo anterior.")
+            temporary.replace(target)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         return payload
 
     def hint_catalog(self, key: str) -> dict | None:
+        source = self._catalog_source(key)
+        if source is None:
+            return None
         path = self.store.hint_catalog_path(key)
         if not path.is_file():
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            return raw if isinstance(raw, dict) else None
+            if not self._valid_hint_catalog(raw) or raw.get("_source") != source:
+                return None
+            return raw
         except Exception:
             return None

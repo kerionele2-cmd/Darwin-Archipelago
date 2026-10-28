@@ -112,6 +112,7 @@ class ReadyProgressTests(unittest.IsolatedAsyncioTestCase):
                 missing_messages=(), people=(), anonymous_yamls=(), anonymous_apworlds=(),
             )),
             apply_room_settings=AsyncMock(), ensure_room_monitor=Mock(),
+            ensure_hint_catalog=AsyncMock(),
             _seed_total_locations=Mock(return_value=10),
         )
         self.generation_patches.start()

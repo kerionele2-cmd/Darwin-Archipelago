@@ -9,7 +9,7 @@ import shutil
 import time
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import Config
@@ -1111,11 +1111,50 @@ class SessionStore:
         self.save(key, data)
 
     def generated_archive(self, key: str) -> Path | None:
-        raw = self.load(key)["generation"].get("archive")
-        if not raw:
+        if (not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None
+                or self.is_deleted(key)):
             return None
-        p = Path(str(raw))
-        return p if p.is_file() else None
+
+        def linked(path: Path) -> bool:
+            return any(part.is_symlink() or part.is_junction() for part in (path, *path.parents))
+
+        # Reading an archive must not follow a redirected session or create an
+        # output directory. This resolver is also used by autocomplete.
+        session = self.session_dir(key)
+        try:
+            if linked(self.state_path(key)):
+                return None
+        except OSError:
+            return None
+        raw = self.load(key)["generation"].get("archive")
+        if not isinstance(raw, str) or not raw or "\0" in raw:
+            return None
+        saved = PureWindowsPath(raw) if "\\" in raw else PurePosixPath(raw)
+        if ".." in saved.parts:
+            return None
+        original = Path(raw)
+        try:
+            if linked(original):
+                return None
+            if original.exists():
+                # Preserve existing ordinary absolute paths used by older
+                # installations, including an intentionally external output.
+                return original if original.is_file() else None
+            name = saved.name
+            if (not name or name in {".", ".."} or ":" in name
+                    or any(separator in name for separator in ("/", "\\"))
+                    or Path(name).suffix.casefold() != ".zip"):
+                return None
+            output = session / "output"
+            candidate = output / name
+            if linked(candidate) or candidate.parent.resolve() != output.resolve():
+                return None
+            # A folder move can invalidate the saved absolute path. Only the
+            # same filename in this session is eligible; never guess the newest
+            # ZIP or search other sessions/imports for a replacement seed.
+            return candidate if candidate.is_file() else None
+        except OSError:
+            return None
 
     def joke_state(self, key: str) -> dict[str, Any]:
         return dict(self.load(key)["joke_event"])

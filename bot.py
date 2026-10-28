@@ -740,6 +740,8 @@ async def upload_room_or_wait(key: str, archive: Path):
 
 async def prepare_hosted_room(thread: discord.Thread, key: str, room) -> None:
     ensure_room_monitor(thread, key)
+    # Build local suggestions without delaying delivery of the hosted room.
+    await ensure_hint_catalog(key)
     if room.address:
         await apply_hosted_room_settings(thread, key)
         return
@@ -1655,10 +1657,15 @@ async def run_generation(thread: discord.Thread, key: str, *, panel: discord.Mes
         if interaction: await interaction.followup.send("⏳ Ya hay una generación en curso en este Archi.", ephemeral=True)
         return
     _generation_starting.add(key)
+    _hint_catalog_failures.pop(key, None)
+    old_catalog_task = hint_catalog_tasks.pop(key, None)
     task = asyncio.current_task()
     if task is not None:
         _generation_tasks[key] = task
     try:
+        if old_catalog_task is not None and not old_catalog_task.done():
+            old_catalog_task.cancel()
+            await asyncio.gather(old_catalog_task, return_exceptions=True)
         await _run_generation(thread, key, panel=panel, interaction=interaction, race=race, spoiler=spoiler, seed=seed)
     finally:
         _generation_starting.discard(key)
@@ -2108,6 +2115,7 @@ async def seed_close(interaction:discord.Interaction):
         await interaction.response.send_message("📦 Cerrando y archivando la partida…",ephemeral=True)
         store.close(key)
         _recent_hints.pop(key, None)
+        _hint_catalog_failures.pop(key, None)
         for mapping in (room_monitor_tasks, hint_catalog_tasks):
             task=mapping.pop(key,None)
             if task: task.cancel()
@@ -2133,32 +2141,76 @@ async def console_command(interaction:discord.Interaction,comando:str):
 bot.tree.add_command(console_command)
 
 
-async def ensure_hint_catalog(key:str):
-    if engine.hint_catalog(key) is not None: return
-    archive=store.generated_archive(key)
-    if not archive: return
-    if key in hint_catalog_tasks and not hint_catalog_tasks[key].done(): return
+HINT_AUTOCOMPLETE_WAIT_SECONDS = 1.5
+HINT_CATALOG_RETRY_SECONDS = 30.0
+_hint_catalog_failures: dict[str, tuple[float, str]] = {}
+
+
+async def ensure_hint_catalog(key: str, *, force: bool = False) -> asyncio.Task | None:
+    if not force and engine.hint_catalog(key) is not None:
+        return None
+    if engine.is_generating(key) or not store.exists(key) or store.is_deleted(key):
+        return None
+    task = hint_catalog_tasks.get(key)
+    if task is not None and not task.done():
+        return task
+    failure = _hint_catalog_failures.get(key)
+    if not force and failure is not None and time.monotonic() < failure[0]:
+        return None
+    archive = store.generated_archive(key)
+    if archive is None:
+        return None
+    source_generation = store.load(key).get("generation")
+
     async def worker():
-        try: await engine.build_hint_catalog(key,archive)
-        except Exception: log.exception("Hint catalog rebuild failed for %s",key)
-    hint_catalog_tasks[key]=asyncio.create_task(worker())
+        try:
+            catalog = (await engine.build_hint_catalog(key, archive, force=True) if force
+                       else await engine.build_hint_catalog(key, archive))
+            _hint_catalog_failures.pop(key, None)
+            return catalog
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if (store.exists(key) and not store.is_deleted(key)
+                    and store.load(key).get("generation") == source_generation):
+                _hint_catalog_failures[key] = (time.monotonic() + HINT_CATALOG_RETRY_SECONDS, str(exc))
+            log.exception("Hint catalog rebuild failed for %s", key)
+            return None
+
+    task = asyncio.create_task(worker(), name=f"hint-catalog-{key}")
+    hint_catalog_tasks[key] = task
+    return task
 
 
 async def hint_slot_ac(interaction:discord.Interaction,current:str): return await _slot_choices(interaction,current)
 async def hint_item_ac(interaction:discord.Interaction,current:str):
     try:_t,key=require_thread(interaction)
     except StateError:return []
-    catalog=engine.hint_catalog(key)
-    if catalog is None:
-        await ensure_hint_catalog(key); return []
     slot=None
     try:
         # discord.py exposes namespace for already selected autocomplete args.
         slot=getattr(interaction.namespace,"slot",None)
     except Exception: pass
     owned=store.slots_for_owner(key,interaction.user.id)
-    if not slot and len(owned)==1: slot=owned[0]
+    if not isinstance(slot, str): return []
+    slot=next((name for name in owned if name.casefold()==slot.strip().casefold()),None)
     if not slot:return []
+    catalog=engine.hint_catalog(key)
+    if catalog is None:
+        task=await ensure_hint_catalog(key)
+        if task is not None:
+            try:
+                # Autocomplete has a short Discord deadline. A slow build keeps
+                # running and serves the next request instead of being cancelled.
+                await asyncio.wait_for(asyncio.shield(task),timeout=HINT_AUTOCOMPLETE_WAIT_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+                return []
+        catalog=engine.hint_catalog(key)
+        if catalog is None:return []
     entry=(catalog.get("slots") or {}).get(slot)
     if not isinstance(entry,dict):
         for name,value in (catalog.get("slots") or {}).items():
@@ -2179,13 +2231,11 @@ async def hint_item_ac(interaction:discord.Interaction,current:str):
 
 @app_commands.command(name="hint",description="Pide un hint con una conexión temporal; no deja un bot conectado")
 @app_commands.autocomplete(slot=hint_slot_ac,item=hint_item_ac)
-async def hint_command(interaction:discord.Interaction,item:str,slot:str|None=None):
+@app_commands.describe(slot="Jugador al que pertenece el hint (obligatorio)", item="Objeto que quieres localizar")
+async def hint_command(interaction:discord.Interaction,slot:str,item:str):
     try:
         _thread,key=require_thread(interaction); owned=store.slots_for_owner(key,interaction.user.id)
         if not owned: raise StateError("No tienes ningún slot enlazado. El organizador puede usar `/seed link`.")
-        if not slot:
-            if len(owned)!=1: raise StateError("Tienes varios slots; elige uno.")
-            slot=owned[0]
         match=next((s for s in owned if s.casefold()==slot.casefold()),None)
         if not match: raise StateError("Solo puedes pedir hints desde tus propios slots.")
         room=webhost.load_room(key)
@@ -2206,6 +2256,33 @@ async def hint_command(interaction:discord.Interaction,item:str,slot:str|None=No
         if interaction.response.is_done(): await interaction.edit_original_response(content=f"❌ {exc}")
         else: await interaction.response.send_message(f"❌ {exc}",ephemeral=True)
 bot.tree.add_command(hint_command)
+
+
+@seed_group.command(name="hints", description="Reconstruye la lista de objetos de /hint para esta partida")
+async def seed_hints(interaction: discord.Interaction):
+    try:
+        _thread, key = require_thread(interaction)
+        require_organizer(key, interaction.user.id)
+        if engine.is_generating(key) or key in _generation_starting:
+            raise StateError("Espera a que termine la generación para preparar los objetos de /hint.")
+        if store.generated_archive(key) is None:
+            raise StateError("No encuentro el ZIP generado de esta partida. Revisa que conservas su carpeta data original; no crees otra sala para repararlo.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        task = await ensure_hint_catalog(key, force=True)
+        rebuilt = await asyncio.shield(task) if task is not None else None
+        catalog = engine.hint_catalog(key)
+        if rebuilt is None or catalog is None:
+            raise StateError("No pude preparar los objetos de /hint. El diagnóstico está en CMD / Consola; la sala sigue guardada.")
+        slots = catalog.get("slots", {})
+        await interaction.followup.send(
+            f"✅ Lista de objetos preparada para **{len(slots)} slot(s)**. Usa `/hint slot:tu_jugador item:objeto`.",
+            ephemeral=True,
+        )
+    except StateError as exc:
+        if interaction.response.is_done():
+            await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
 
 
 class ReleaseConfirmView(discord.ui.View):
@@ -2593,6 +2670,7 @@ async def delete_local_session(
         _cleanup_marker_path(key).unlink(missing_ok=True)
         _pending_session_cleanup.pop(key, None)
         _recent_hints.pop(key, None)
+        _hint_catalog_failures.pop(key, None)
         for warning in [warning for warning in _attachment_feedback_warnings if warning[0] == key]:
             _attachment_feedback_warnings.discard(warning)
         for mapping in (pending_release_actors, recent_goals):
@@ -3334,6 +3412,7 @@ async def restore_active_sessions():
                 except discord.HTTPException:
                     log.warning("No pude migrar el panel final de %s", key)
             ensure_room_monitor(thread, key)
+            await ensure_hint_catalog(key)
         except Exception:
             log.exception("Restore failed for %s", key)
         await asyncio.sleep(1.0)

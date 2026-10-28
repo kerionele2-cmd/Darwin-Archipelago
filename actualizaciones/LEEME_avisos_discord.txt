@@ -1,4 +1,4 @@
-CORRECCIÓN DE AVISOS DE DISCORD — DARWIN 1.3.3
+CORRECCIÓN DE AVISOS DE DISCORD — DARWIN 1.3.4
 
 Para una copia que ya tiene la actualización del panel y sesiones:
 1. Pulsa APAGAR y cierra el panel.

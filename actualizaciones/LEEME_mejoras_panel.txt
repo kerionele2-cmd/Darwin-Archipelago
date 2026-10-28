@@ -1,4 +1,4 @@
-ACTUALIZACIÓN DARWIN 1.3.3 — PANEL, ARCHIVOS Y AVISO DE PARTIDA LISTA
+ACTUALIZACIÓN DARWIN 1.3.4 — PANEL, ARCHIVOS Y AVISO DE PARTIDA LISTA
 
 1. Pulsa APAGAR y cierra el panel antes de reemplazar archivos.
 2. Extrae mejoras_panel_sesiones.zip.

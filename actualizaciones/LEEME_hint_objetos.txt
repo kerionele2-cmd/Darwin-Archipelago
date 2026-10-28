@@ -1,0 +1,25 @@
+OBJETOS DE HINT Y SLOT OBLIGATORIO — DARWIN 1.3.4
+
+1. Pulsa APAGAR y cierra el panel.
+2. Combina la carpeta Darwin del ZIP con tu carpeta Darwin existente y acepta
+   reemplazar todos los archivos incluidos. No borres la carpeta anterior.
+3. Abre INICIAR.bat y pulsa ENCENDER. Al arrancar se sincronizan los comandos.
+4. Dentro del hilo de la partida ejecuta /seed hints para reconstruir la lista
+   de objetos de la seed actual. Espera su confirmación.
+5. Usa /hint, selecciona primero slot:keironkun y después item.
+
+Los dos campos, slot e item, son obligatorios. Si Discord aún muestra el comando
+anterior, cierra el menú y vuelve a escribir /hint después de la sincronización.
+
+Se corrige la reutilización de catálogos de otra generación y la respuesta vacía
+inmediata de la primera consulta. Los lectores trabajan en segundo plano, de uno
+en uno; una consulta lenta no cancela la preparación de las siguientes.
+
+Si moviste la carpeta del bot, se busca únicamente el mismo ZIP dentro de output
+de esa sesión. Si ya no existe, el bot pide restaurar los datos originales.
+
+La actualización conserva tu configuración y partidas. No necesitas generar
+otra seed ni crear otra sala para reconstruir las sugerencias de hints.
+
+Incluye bot.py, generation.py, storage.py, multidata_reader.py y VERSION.txt.
+Si usas los archivos sueltos, copia el contenido de Darwin junto a tu bot.py.
