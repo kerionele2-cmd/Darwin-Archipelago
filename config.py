@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
 import socket
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+
+ADMIN_SETTINGS_ROOT = Path(__file__).resolve().parent
+ADMIN_SETTINGS_FILENAME = "permisos_discord.json"
 
 
 def _int(name: str, default: int, *, minimum: int | None = None) -> int:
@@ -40,6 +46,48 @@ def parse_admin_user_id(raw: str) -> int | None:
     if len(value) > 20 or not 0 < int(value) < 2**64:
         raise RuntimeError("El ID del administrador debe ser un ID de usuario válido de Discord.")
     return int(value)
+
+
+def load_admin_user_id(project_dir: Path, env_value: str = "") -> int | None:
+    """Local permission settings win, including an explicit revocation."""
+    path = Path(project_dir) / ADMIN_SETTINGS_FILENAME
+    try:
+        content = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return parse_admin_user_id(env_value)
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeError(f"No se pudo leer {ADMIN_SETTINGS_FILENAME}: {exc}") from exc
+    try:
+        settings = json.loads(content)
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError(f"{ADMIN_SETTINGS_FILENAME} no contiene una configuración válida.") from exc
+    if not isinstance(settings, dict) or "admin_user_id" not in settings:
+        raise RuntimeError(f"Falta admin_user_id en {ADMIN_SETTINGS_FILENAME}.")
+    value = settings["admin_user_id"]
+    if value is not None and not isinstance(value, str):
+        raise RuntimeError(f"admin_user_id en {ADMIN_SETTINGS_FILENAME} debe ser texto o null.")
+    return parse_admin_user_id(value or "")
+
+
+def save_admin_user_id(project_dir: Path, value: str) -> None:
+    """Publish only a validated account; preserve the previous file on failure."""
+    user_id = parse_admin_user_id(value)
+    root = Path(project_dir)
+    path = root / ADMIN_SETTINGS_FILENAME
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix=".permisos-", suffix=".tmp",
+            dir=root, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump({"admin_user_id": str(user_id) if user_id is not None else None}, stream, indent=2)
+            stream.write("\n")
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -114,5 +162,5 @@ class Config:
             operator_name=(os.getenv("OPERATOR_NAME", "").strip() or socket.gethostname())[:60],
             # El panel con el botón "Crear Archipelago" ya no se publica por defecto (usa /archipelago create).
             lobby_create_panel=_bool("LOBBY_CREATE_PANEL", False),
-            discord_admin_user_id=parse_admin_user_id(os.getenv("DISCORD_ADMIN_USER_ID", "")),
+            discord_admin_user_id=load_admin_user_id(ADMIN_SETTINGS_ROOT, os.getenv("DISCORD_ADMIN_USER_ID", "")),
         )

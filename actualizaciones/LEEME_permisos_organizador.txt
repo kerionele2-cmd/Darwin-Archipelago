@@ -1,10 +1,10 @@
-PERMISOS DE ORGANIZADOR PARA TU CUENTA — DARWIN 1.3.5
+PERMISOS DE ORGANIZADOR PARA TU CUENTA — DARWIN 1.3.6
 
 1. Pulsa APAGAR y cierra el panel.
 2. Combina la carpeta Darwin del ZIP con tu carpeta Darwin existente y acepta
    reemplazar los archivos. No borres la carpeta anterior.
-3. Abre INICIAR.bat, entra en Configuración y pega tu ID de usuario de Discord
-   en «Tu ID de Discord (administrador)». Guarda y pulsa ENCENDER.
+3. Abre INICIAR.bat y pulsa ENCENDER. Este ZIP personalizado ya incluye la
+   cuenta indicada en permisos_discord.json: no hace falta pegar su ID.
 
 La cuenta indicada tendrá los mismos permisos que el organizador en todas las
 partidas de Darwin, incluidas las que ya estaban abiertas. Puede generar,
@@ -12,7 +12,9 @@ detener, alojar, configurar salas, gestionar participantes, asignar o retirar
 archivos, cerrar sesiones y hacer release de cualquier slot.
 
 Cada partida conserva su creador. El acceso se comprueba por el ID numérico,
-no por el nombre de usuario. Para quitarlo, vacía ese campo y reinicia el bot.
+no por el nombre de usuario. Puedes ver o cambiar la cuenta en Configuración,
+en «Tu ID de Discord (administrador)». Para quitarla, vacía el campo, guarda
+y reinicia el bot. Esta configuración tiene prioridad sobre variables antiguas.
 Los hints siguen limitados a los slots propios, igual que para el organizador.
 
 Se conservan .env, data, las partidas y la credencial de propietario de las salas.

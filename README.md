@@ -83,7 +83,9 @@ Para actualizar una copia que ya tiene **INICIAR.bat** y la carpeta **Darwin**, 
 
 ## Administrador de Darwin
 
-Una cuenta puede tener los mismos permisos que el organizador en todas las partidas, aunque las haya creado otra persona. Con el bot apagado, abre **Configuración**, pega su ID numérico en **Tu ID de Discord (administrador)**, guarda y enciende Darwin. También se puede configurar mediante `DISCORD_ADMIN_USER_ID` en `.env`; déjalo vacío para desactivar este acceso.
+Una cuenta puede tener los mismos permisos que el organizador en todas las partidas, aunque las haya creado otra persona. Con el bot apagado, abre **Configuración**, pega su ID numérico en **Tu ID de Discord (administrador)**, guarda y enciende Darwin. El panel guarda ese permiso en `permisos_discord.json`, dentro de la carpeta Darwin. Vacía el campo y guarda para desactivar el acceso.
+
+El archivo de permisos tiene prioridad sobre las variables del proceso y `.env`, de modo que una variable antigua no anule lo guardado en el panel. Si no existe, se conserva la compatibilidad con `DISCORD_ADMIN_USER_ID` en `.env`. Un ZIP personalizado puede incluir el archivo con la cuenta ya configurada; reemplazarlo cambia explícitamente la cuenta administradora sin reemplazar `.env` ni los datos de las partidas.
 
 Esa cuenta puede generar y detener partidas, configurar y administrar sus salas, asignar o eliminar archivos, gestionar participantes, cerrar sesiones y hacer release de cualquier slot. Cada partida conserva su creador y sus participantes originales. Los demás usuarios mantienen sus permisos habituales. Los hints siguen limitados a los slots propios, igual que para el organizador.
 

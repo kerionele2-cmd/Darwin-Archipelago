@@ -52,6 +52,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("darwin-remake")
+log.info("Administrador de Darwin: %s", config.discord_admin_user_id or "sin configurar")
 
 # Attachments are Message Content data in Discord. This intent is ALWAYS enabled;
 # it is not tied to any text-relay feature (the remake has no persistent text relay).
@@ -139,7 +140,13 @@ def is_organizer(key: str, user_id: int) -> bool:
 
 def require_organizer(key: str, user_id: int) -> None:
     if not is_organizer(key, user_id):
-        raise StateError("Solo el organizador de esta partida o el administrador de Darwin puede hacer eso.")
+        detail = (
+            "No hay administrador configurado; puedes elegirlo en Configuración del panel."
+            if config.discord_admin_user_id is None else f"Tu ID de Discord: `{user_id}`."
+        )
+        raise StateError(
+            "Solo el organizador de esta partida o el administrador de Darwin puede hacer eso. " + detail
+        )
 
 
 def participant_has_inputs(key: str, user_id: int) -> bool:

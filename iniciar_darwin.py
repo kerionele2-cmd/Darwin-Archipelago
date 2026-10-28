@@ -67,6 +67,7 @@ def _instalacion_origen(source: Path) -> Path:
 def importar_instalacion(source: Path, target: Path) -> dict[str, int]:
     """Copy private settings/data locally; never move or overwrite the old install."""
     from bot_runner import read_env, resolve_data_dir, runtime_environment
+    from config import ADMIN_SETTINGS_FILENAME, load_admin_user_id
     from dotenv import set_key
 
     source, target = _instalacion_origen(Path(source)), Path(target).resolve()
@@ -83,6 +84,13 @@ def importar_instalacion(source: Path, target: Path) -> dict[str, int]:
     target_env = target / '.env'
     if target_env.exists() and read_env(target_env).get('DISCORD_TOKEN', '').strip():
         raise ValueError('La carpeta nueva ya tiene una configuracion activa. No se reemplazara.')
+    source_permissions, target_permissions = source / ADMIN_SETTINGS_FILENAME, target / ADMIN_SETTINGS_FILENAME
+    if target_permissions.exists() or target_permissions.is_symlink() or target_permissions.is_junction():
+        raise ValueError('La carpeta nueva ya tiene permisos de Discord configurados. No se reemplazaran.')
+    if source_permissions.is_symlink() or source_permissions.is_junction():
+        raise ValueError('El archivo de permisos antiguo es un enlace. No se importara.')
+    if source_permissions.exists() and not source_permissions.is_file():
+        raise ValueError('El archivo de permisos antiguo no es un archivo valido.')
     target.mkdir(parents=True, exist_ok=True)
 
     def ignore(directory: str, names: list[str]) -> set[str]:
@@ -105,9 +113,14 @@ def importar_instalacion(source: Path, target: Path) -> dict[str, int]:
     with tempfile.TemporaryDirectory(prefix='.importar-', dir=target) as temporary:
         staging = Path(temporary)
         staged_data, staged_env = staging / 'data', staging / '.env'
+        staged_permissions = staging / ADMIN_SETTINGS_FILENAME
         shutil.copytree(original_data, staged_data, ignore=ignore)
         shutil.copyfile(source / '.env', staged_env)
         staged_env.chmod(0o600)
+        if source_permissions.is_file():
+            shutil.copyfile(source_permissions, staged_permissions)
+            staged_permissions.chmod(0o600)
+            load_admin_user_id(staging)
         set_key(str(staged_env), 'DATA_DIR', './data')
         old_runtime = read_env(source / '.env').get('ARCHIPELAGO_DIR', './Archipelago')
         if old_runtime.replace('\\', '/').rstrip('/') in ('Archipelago', './Archipelago'):
@@ -147,12 +160,20 @@ def importar_instalacion(source: Path, target: Path) -> dict[str, int]:
         if existed_empty:
             destination_data.rmdir()
         staged_data.replace(destination_data)
+        permissions_published = False
         try:
+            if staged_permissions.is_file():
+                staged_permissions.replace(target_permissions)
+                permissions_published = True
             staged_env.replace(target_env)
         except BaseException:
-            destination_data.replace(staged_data)
-            if existed_empty:
-                destination_data.mkdir()
+            try:
+                if permissions_published:
+                    target_permissions.unlink()
+            finally:
+                destination_data.replace(staged_data)
+                if existed_empty:
+                    destination_data.mkdir()
             raise
     return report
 
@@ -169,8 +190,20 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from bot_runner import runtime_environment
-    from config import parse_admin_user_id
+    from config import load_admin_user_id, parse_admin_user_id, save_admin_user_id
     from dotenv import set_key
+
+    values = runtime_environment(root)
+    try:
+        admin_id = load_admin_user_id(root, values.get('DISCORD_ADMIN_USER_ID', ''))
+    except (OSError, RuntimeError, ValueError) as exc:
+        messagebox.showerror(
+            'Permisos de Discord',
+            f'No se pudo leer permisos_discord.json.\n{exc}\n\nNo se guardaron cambios.',
+            parent=parent,
+        )
+        return False
+    values['DISCORD_ADMIN_USER_ID'] = str(admin_id) if admin_id is not None else ''
 
     window = tk.Toplevel(parent) if parent is not None else tk.Tk()
     window.title('Configuración de Darwin' if force else 'Preparar Darwin')
@@ -248,7 +281,6 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     ttk.Separator(frame).pack(fill='x', pady=5)
     ttk.Label(frame, text='Configuración de la instalación:' if force else
               'O configura un bot por primera vez:').pack(anchor='w', pady=8)
-    values = runtime_environment(root)
     entries = {}
     form = ttk.Frame(frame)
     form.pack(fill='x')
@@ -286,12 +318,18 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
         except (RuntimeError, ValueError) as exc:
             messagebox.showerror('Configuración', str(exc), parent=window)
             return
-        path = root / '.env'
-        if not path.exists():
-            shutil.copyfile(root / '.env.example', path)
-        for name, value in entries.items():
-            set_key(str(path), name, value.get().strip())
-        path.chmod(0o600)
+        try:
+            path = root / '.env'
+            if not path.exists():
+                shutil.copyfile(root / '.env.example', path)
+            for name, value in entries.items():
+                if name != 'DISCORD_ADMIN_USER_ID':
+                    set_key(str(path), name, value.get().strip())
+            path.chmod(0o600)
+            save_admin_user_id(root, entries['DISCORD_ADMIN_USER_ID'].get().strip())
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showerror('No se pudo guardar la configuración', str(exc), parent=window)
+            return
         finish()
 
     save_button = ttk.Button(frame, text='Guardar y abrir el panel', command=save)

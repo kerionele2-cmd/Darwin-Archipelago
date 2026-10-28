@@ -1,4 +1,6 @@
 .env
+permisos_discord.json
+.permisos-*.tmp
 .venv/
 data/
 __pycache__/

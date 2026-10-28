@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from dotenv import dotenv_values
+from config import ADMIN_SETTINGS_FILENAME, load_admin_user_id
 
 import iniciar_darwin as startup
 
@@ -75,6 +76,97 @@ class InstallationImportTests(unittest.TestCase):
         startup.importar_instalacion(self.source, self.target)
         state = json.loads((self.target / 'data/sessions/123-456/state.json').read_text())
         self.assertEqual(Path(state['generation']['archive']), self.target / 'data/sessions/123-456/output/AP_seed.zip')
+
+    def test_personal_discord_permissions_migrate_byte_exact_without_altering_source(self):
+        content = b'{\n  "admin_user_id": "222222222222222222"\n}\n'
+        (self.source / ADMIN_SETTINGS_FILENAME).write_bytes(content)
+        before = self.snapshot()
+
+        startup.importar_instalacion(self.source, self.target)
+
+        self.assertEqual((self.target / ADMIN_SETTINGS_FILENAME).read_bytes(), content)
+        self.assertEqual(load_admin_user_id(self.target, '111111111111111111'), 222222222222222222)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_explicit_discord_administrator_revocation_migrates(self):
+        (self.source / ADMIN_SETTINGS_FILENAME).write_bytes(b'{"admin_user_id": null}\n')
+        with (self.source / '.env').open('a') as stream:
+            stream.write('DISCORD_ADMIN_USER_ID=111111111111111111\n')
+
+        startup.importar_instalacion(self.source, self.target)
+
+        settings = dotenv_values(self.target / '.env')
+        self.assertIsNone(load_admin_user_id(self.target, settings['DISCORD_ADMIN_USER_ID']))
+
+    def test_old_install_without_permission_file_does_not_create_one(self):
+        startup.importar_instalacion(self.source, self.target)
+        self.assertFalse((self.target / ADMIN_SETTINGS_FILENAME).exists())
+
+    def test_existing_target_discord_permissions_are_never_overwritten(self):
+        target_permissions = self.target / ADMIN_SETTINGS_FILENAME
+        content = b'{"admin_user_id": "333333333333333333"}\n'
+        target_permissions.write_bytes(content)
+        with self.assertRaisesRegex(ValueError, 'permisos de Discord configurados'):
+            startup.importar_instalacion(self.source, self.target)
+        self.assertEqual(target_permissions.read_bytes(), content)
+        self.assertFalse((self.target / 'data').exists())
+        self.assertFalse((self.target / '.env').exists())
+
+    def test_permission_symlink_cannot_import_an_unrelated_account(self):
+        unrelated = self.root / 'unrelated-permissions.json'
+        unrelated.write_bytes(b'{"admin_user_id": "333333333333333333"}\n')
+        try:
+            (self.source / ADMIN_SETTINGS_FILENAME).symlink_to(unrelated)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks unavailable')
+        with self.assertRaisesRegex(ValueError, 'permisos antiguo es un enlace'):
+            startup.importar_instalacion(self.source, self.target)
+        self.assertFalse((self.target / ADMIN_SETTINGS_FILENAME).exists())
+        self.assertFalse((self.target / 'data').exists())
+
+    def test_invalid_or_uncopyable_permission_file_cannot_half_import(self):
+        source_permissions = self.source / ADMIN_SETTINGS_FILENAME
+        source_permissions.write_bytes(b'{malformed')
+        with self.assertRaisesRegex(RuntimeError, 'configuración válida'):
+            startup.importar_instalacion(self.source, self.target)
+        self.assertFalse((self.target / 'data').exists())
+        self.assertFalse((self.target / '.env').exists())
+        self.assertFalse((self.target / ADMIN_SETTINGS_FILENAME).exists())
+
+        source_permissions.write_bytes(b'{"admin_user_id": "222222222222222222"}\n')
+        copyfile = startup.shutil.copyfile
+        def fail_permission_copy(source, target, **kwargs):
+            if Path(source) == source_permissions:
+                raise OSError('simulated permission copy failure')
+            return copyfile(source, target, **kwargs)
+        with patch('iniciar_darwin.shutil.copyfile', side_effect=fail_permission_copy):
+            with self.assertRaisesRegex(OSError, 'permission copy failure'):
+                startup.importar_instalacion(self.source, self.target)
+        self.assertFalse((self.target / 'data').exists())
+        self.assertFalse((self.target / '.env').exists())
+        self.assertFalse((self.target / ADMIN_SETTINGS_FILENAME).exists())
+
+    def test_permission_or_env_publish_failure_restores_empty_target_and_old_env(self):
+        (self.source / ADMIN_SETTINGS_FILENAME).write_bytes(b'{"admin_user_id": "222222222222222222"}\n')
+        previous_env = b'# existing blank setup\nDISCORD_TOKEN=\nOPERATOR_NAME=kept-value\n'
+        before = self.snapshot()
+        replace = Path.replace
+        for failing_name in (ADMIN_SETTINGS_FILENAME, '.env'):
+            with self.subTest(failing_name=failing_name):
+                (self.target / '.env').write_bytes(previous_env)
+                (self.target / 'data').mkdir(exist_ok=True)
+                def fail_publish(path, target):
+                    if path.name == failing_name:
+                        raise OSError('simulated settings lock')
+                    return replace(path, target)
+                with patch.object(Path, 'replace', fail_publish):
+                    with self.assertRaisesRegex(OSError, 'settings lock'):
+                        startup.importar_instalacion(self.source, self.target)
+                self.assertEqual((self.target / '.env').read_bytes(), previous_env)
+                self.assertTrue((self.target / 'data').is_dir())
+                self.assertFalse(any((self.target / 'data').iterdir()))
+                self.assertFalse((self.target / ADMIN_SETTINGS_FILENAME).exists())
+                self.assertEqual(self.snapshot(), before)
 
     def test_external_data_directory_is_imported_instead_of_default(self):
         external = self.root / 'shared data'
