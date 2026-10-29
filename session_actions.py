@@ -70,9 +70,9 @@ def _validate_request(request: object, request_id: str) -> dict:
         sha256 = request.get("expected_sha256")
         if sha256 is not None and (not isinstance(sha256, str) or _SHA256.fullmatch(sha256) is None):
             raise ValueError("La huella del archivo no es válida.")
-    elif action == "delete_session":
+    elif action in {"delete_session", "reset_session"}:
         if any(request.get(field) is not None for field in ("kind", "filename", "expected_sha256")):
-            raise ValueError("La solicitud para eliminar la sesión no es válida.")
+            raise ValueError("La solicitud para modificar la sesión no es válida.")
     else:
         raise ValueError("La acción solicitada no está disponible.")
     return request

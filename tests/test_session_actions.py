@@ -50,6 +50,17 @@ class SessionActionsTests(unittest.TestCase):
         self.assertFalse(read_result(self.data, request_id)["ok"])
         self.assertEqual(state.read_text(), "not parsed by the queue")
 
+    def test_reset_request_has_no_file_options_and_is_claimed_once(self):
+        request_id = submit_action(self.data, 'reset_session', '123-456')
+        request = claim_actions(self.data)[0]
+        self.assertEqual(request['action'], 'reset_session')
+        self.assertEqual(request['key'], '123-456')
+        self.assertEqual(claim_actions(self.data), [])
+        finish_action(self.data, request_id, ok=True, message='Sesión en preparación.')
+        self.assertTrue(read_result(self.data, request_id)['ok'])
+        with self.assertRaises(ValueError):
+            submit_action(self.data, 'reset_session', '123-456', filename='keep.yaml')
+
     def test_invalid_requests_cannot_escape_data_directory(self):
         for action, key, kwargs in (
             ("unknown", "123-456", {}),

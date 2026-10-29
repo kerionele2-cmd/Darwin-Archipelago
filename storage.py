@@ -1183,6 +1183,67 @@ class SessionStore:
         data["closed"] = True
         self.save(key, data)
 
+    async def reset_to_preparation(self, key: str) -> None:
+        """Discard one generation while preserving all inputs and their ownership.
+
+        The bot must stop room/hint tasks and block new work before calling.
+        Keep the session lock until filesystem work finishes, even on shutdown.
+        """
+        if not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", key) is None:
+            raise StateError("La clave de la sesión no es válida.")
+        async with self.lock(key):
+            self._ensure_session_active(key)
+            if not self.exists(key):
+                raise StateError("La sesión ya no existe.")
+            self.load(key)  # Reject unreadable state before removing anything.
+            cleanup = asyncio.create_task(asyncio.to_thread(self._remove_generation_files, key))
+            cancelled = None
+            while True:
+                try:
+                    await asyncio.shield(cleanup)
+                    break
+                except asyncio.CancelledError as exc:
+                    if cleanup.cancelled():
+                        raise
+                    cancelled = exc
+            data = self.load(key)
+            data["generation"] = {}
+            data["completion"] = {}
+            data["joke_event"] = {}
+            data["closed"] = False
+            for name in (
+                "final_message_id", "room_controls_version", "tracker_url",
+                "ready_room_url", "ready_message_id", "pending_ready_room_url",
+                "starting_room_url", "starting_message_id", "pending_room_settings_url",
+            ):
+                data["ui"].pop(name, None)
+            self.save(key, data)
+            if cancelled is not None:
+                raise cancelled
+
+    def _remove_generation_files(self, key: str) -> None:
+        session = self.session_dir(key)
+        # Never follow a redirected root/state, and never use a saved absolute
+        # archive path as a deletion target. Older installs may refer outside it.
+        for path in (self.sessions_dir, session, self.state_path(key)):
+            if path.is_symlink() or path.is_junction():
+                raise StateError("No se puede reiniciar una sesión cuya ruta sea un enlace.")
+        if session.parent.resolve() != self.sessions_dir.resolve() or not session.is_dir():
+            raise StateError("La carpeta de la sesión no es válida.")
+        targets = [session / name for name in (
+            "output", "runtime", "hint_catalog.json", "generation_error.log",
+            "room-log-offset.tmp", "room-log-offset.json", "hosted-room.json",
+        )]
+        targets.extend(session.glob(".hint-catalog-*.tmp"))
+        for target in targets:
+            if target.is_symlink() or target.is_junction():
+                raise StateError("Un resultado de la sesión es un enlace; no se borró su destino.")
+        for target in targets:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+
     async def delete_session(self, key: str) -> bool:
         """Remove one session's local files, without touching shared data.
 

@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Actualizaciones automáticas desde el panel: descarga en segundo plano, instalación al abrir con el bot apagado y recuperación tras cierres interrumpidos.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.4.0-3f021d1423b3.zip",
+  "notes": "Nueva opción Volver a preparación: descarta la generación y los datos de sala, conserva YAML/APWorld, jugadores y ajustes, y limpia los avisos del bot. La sala remota de archipelago.gg se conserva.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.4.1-be8861d5ac51.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "3f021d1423b39f23d8de9c7703b5e8669ed344c92d122606e61939e9fdf00145",
-  "size": 159829,
-  "version": "1.4.0"
+  "sha256": "be8861d5ac51f5d588cbaa432d14bb998b5d23fb7d837313316f6cdea70248c6",
+  "size": 162438,
+  "version": "1.4.1"
 }

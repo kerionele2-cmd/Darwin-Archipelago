@@ -32,6 +32,7 @@ class PanelActionTests(unittest.TestCase):
         app._next_session_refresh = 0.0
         app.sessions_tree, app.files_tree = FakeTree(), FakeTree()
         app.btn_remove_file, app.btn_remove_session = Mock(), Mock()
+        app.btn_reset_session = Mock()
         app.action_status, app.write = Mock(), Mock()
         app._request_sessions_refresh = Mock()
         self.file = SessionFile("YAML", "Original name.yaml", True, stored_filename="player-2.yaml", sha256="a" * 64)
@@ -50,6 +51,28 @@ class PanelActionTests(unittest.TestCase):
     def test_canceling_session_confirmation_sends_nothing(self):
         with patch("darwin_panel.messagebox.askyesno", return_value=False), patch.object(self.app, "_submit_session_action") as submit:
             self.app.remove_selected_session()
+        submit.assert_not_called()
+
+    def test_reset_confirmation_preserves_inputs_and_explains_remote_room_limit(self):
+        self.app._sessions_by_key[self.session.key] = SessionOverview(self.session.key, self.session.name, 'Sala creada', self.session.files)
+        with patch('darwin_panel.messagebox.askyesno', return_value=True) as confirm, patch.object(self.app, '_submit_session_action') as submit:
+            self.app.reset_selected_session()
+        submit.assert_called_once_with('reset_session', self.session.key)
+        prompt = confirm.call_args.args[1]
+        self.assertIn('Se conservan los YAML, APWorld, jugadores y ajustes', prompt)
+        self.assertIn('La sala anterior seguirá existiendo', prompt)
+
+    def test_preparing_session_has_no_reset_action_and_canceling_keeps_room(self):
+        self.app._update_action_controls()
+        self.app.btn_reset_session.configure.assert_called_with(state='disabled')
+        with patch.object(self.app, '_submit_session_action') as submit:
+            self.app.reset_selected_session()
+        submit.assert_not_called()
+        self.app._sessions_by_key[self.session.key] = SessionOverview(self.session.key, self.session.name, 'Generada', self.session.files)
+        self.app._update_action_controls()
+        self.app.btn_reset_session.configure.assert_called_with(state='normal')
+        with patch('darwin_panel.messagebox.askyesno', return_value=False), patch.object(self.app, '_submit_session_action') as submit:
+            self.app.reset_selected_session()
         submit.assert_not_called()
 
     def test_offline_bot_does_not_queue_destructive_work_for_later(self):

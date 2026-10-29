@@ -53,6 +53,7 @@ class PanelActionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             _cleaning_sessions=set(), _pending_session_cleanup={}, _generation_starting=set(),
             _generation_tasks={}, _ingesting_messages={}, _message_removal_locks={},
             room_monitor_tasks={}, hint_catalog_tasks={}, _recent_hints={},
+            _hint_catalog_failures={}, _event_generation_progress={},
             pending_release_actors={}, recent_goals={}, _attachment_feedback_warnings=set(),
         )
         replacements.start()
@@ -172,6 +173,174 @@ class PanelActionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(credential.exists())
         with self.assertRaises(StateError):
             self.store.save(self.key, self.store._default())
+
+    async def ready_session(self):
+        await self.add_yaml()
+        archive = self.store.output_dir(self.key)/'old-seed.zip'
+        archive.write_bytes(b'old generated seed')
+        self.store.set_generation(self.key, archive=archive, seed_name='old')
+        room = HostedRoom('https://example.invalid/seed/old', 'https://example.invalid/room/old',
+                          'example.invalid:1234', 1)
+        self.webhost.save_room(self.key, room)
+        self.webhost.save_room_log_offset(self.key, 42)
+        self.store.hint_catalog_path(self.key).write_text('{"old":"hints"}')
+        self.store.set_ui(self.key, panel_message_id='88', ready_message_id=200, ready_room_url=room.room_url,
+                          starting_message_id=201, starting_room_url=room.room_url,
+                          tracker_url='https://example.invalid/tracker/old')
+        async def history():
+            for message in self.notices:
+                yield message
+        self.notices = []
+        self.thread.history.side_effect = lambda **kwargs: history()
+        return room
+
+    @staticmethod
+    def notice(message_id, content, author_id=999):
+        message = Mock(spec=discord.Message)
+        message.id, message.content = message_id, content
+        message.author = SimpleNamespace(id=author_id)
+        message.attachments, message.embeds = [], []
+        message.delete = AsyncMock()
+        return message
+
+    async def test_reset_through_mailbox_cleans_room_notices_but_keeps_uploads_and_panel(self):
+        room = await self.ready_session()
+        records = self.store.yaml_records(self.key)
+        self.notices = [self.notice(200, 'Listo '+room.room_url), self.notice(201, 'Iniciando '+room.room_url),
+                        self.notice(202, 'Aviso antiguo sin ID '+room.seed_url),
+                        self.notice(203, 'https://example.invalid/tracker/old'),
+                        self.notice(88, room.room_url),  # reusable pinned panel
+                        self.notice(100, room.room_url),  # original upload, even if posted by a bot
+                        self.notice(204, room.room_url, author_id=7),
+                        self.notice(205, room.room_url, author_id=998),
+                        self.notice(206, 'Texto de preparación sin conexión')]
+        stopping = [asyncio.Event(), asyncio.Event()]
+        async def monitor(stopped):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+        app.room_monitor_tasks[self.key] = asyncio.create_task(monitor(stopping[0]))
+        app.hint_catalog_tasks[self.key] = asyncio.create_task(monitor(stopping[1]))
+        await asyncio.sleep(0)
+        app._recent_hints[self.key] = {('old',): 1}
+        app._hint_catalog_failures[self.key] = (99, 'old failure')
+        app._event_generation_progress[self.key] = (100, 'old')
+        app.pending_release_actors[(self.key, 'Offline')] = (7, 1)
+        app.recent_goals[(self.key, 'Offline')] = 1
+        request_id = submit_action(self.config.data_dir, 'reset_session', self.key)
+        await app.process_panel_actions_once()
+        result = read_result(self.config.data_dir, request_id)
+        self.assertTrue(result['ok'], result)
+        self.assertIn('en preparación', result['message'])
+        self.assertNotIn('No pude', result['message'])
+        self.assertTrue(all(event.is_set() for event in stopping))
+        self.assertEqual(self.store.yaml_records(self.key), records)
+        self.assertEqual(self.store.yaml_path(self.key, 'player.yaml').read_bytes(), YAML)
+        self.assertIsNone(self.webhost.load_room(self.key))
+        self.assertIsNone(self.webhost.load_room_log_offset(self.key))
+        self.assertIsNone(self.store.generated_archive(self.key))
+        self.assertFalse(self.store.hint_catalog_path(self.key).exists())
+        self.assertFalse(self.store.is_deleted(self.key))
+        self.assertNotIn(self.key, app._cleaning_sessions)
+        for message in self.notices[:4]:
+            message.delete.assert_awaited_once()
+        for message in self.notices[4:]:
+            message.delete.assert_not_awaited()
+        self.thread.get_partial_message.assert_called_with(88)
+        self.thread.get_partial_message.return_value.edit.assert_awaited_once_with(content=None, attachments=[])
+        self.refresh.assert_awaited_once_with(self.thread, self.key)
+        embed, view = app.session_panel_payload(self.key)
+        self.assertIn('preparación', embed.title)
+        self.assertIsNotNone(view)
+        self.assertNotIn(room.room_url, str(embed.to_dict()))
+        self.assertNotIn('tracker_url', self.store.ui(self.key))
+        for mapping in (app._recent_hints, app._hint_catalog_failures, app._event_generation_progress):
+            self.assertNotIn(self.key, mapping)
+        self.assertFalse(app.pending_release_actors)
+        self.assertFalse(app.recent_goals)
+        # An old delayed 100% check cannot remove the newly prepared inputs.
+        self.assertFalse(await app.delete_local_session(self.key, reason='old tracker', expected_room_url=room.room_url))
+        self.assertTrue(self.store.exists(self.key))
+        # This key remains usable for hosting the next generation.
+        self.webhost.save_room(self.key, HostedRoom(room.seed_url, 'https://example.invalid/room/new', room.address, 2))
+        self.assertTrue(self.webhost.load_room(self.key).room_url.endswith('/new'))
+
+    async def test_reset_rejects_running_generator_and_pending_upload_without_changing_files(self):
+        room = await self.ready_session()
+        self.engine.is_generating.return_value = True
+        with self.assertRaisesRegex(StateError, 'Detén la generación'):
+            await app.apply_panel_action({'action': 'reset_session', 'key': self.key})
+        self.engine.is_generating.return_value = False
+        task = asyncio.create_task(asyncio.Event().wait())
+        app._generation_tasks[self.key] = task
+        try:
+            with self.assertRaisesRegex(StateError, 'termine la subida'):
+                await app.apply_panel_action({'action': 'reset_session', 'key': self.key})
+            self.assertFalse(task.done())
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(self.webhost.load_room(self.key), room)
+        self.assertTrue(self.store.generated_archive(self.key).exists())
+        self.engine.cancel.assert_not_awaited()
+
+    async def test_discord_permission_failure_reports_partial_cleanup_without_losing_inputs(self):
+        await self.ready_session()
+        denied = discord.Forbidden(SimpleNamespace(status=403, reason='offline'), {'code': 50013, 'message': 'offline'})
+        self.thread.history.side_effect = denied
+        self.thread.fetch_message.side_effect = denied
+        self.thread.get_partial_message.return_value.edit.side_effect = denied
+        request_id = submit_action(self.config.data_dir, 'reset_session', self.key)
+        with self.assertLogs(app.log, level='WARNING'):
+            await app.process_panel_actions_once()
+        result = read_result(self.config.data_dir, request_id)
+        self.assertTrue(result['ok'], result)
+        self.assertIn('No pude limpiar o actualizar', result['message'])
+        self.assertIsNone(self.webhost.load_room(self.key))
+        self.assertEqual(self.store.yaml_path(self.key, 'player.yaml').read_bytes(), YAML)
+
+    async def test_reset_file_failure_reports_failure_and_restores_room_monitor(self):
+        room = await self.ready_session()
+        request_id = submit_action(self.config.data_dir, 'reset_session', self.key)
+        with patch.object(self.store, '_remove_generation_files', side_effect=PermissionError('locked output')), \
+                patch.object(app, 'ensure_room_monitor') as restart, self.assertLogs(app.log, level='WARNING'):
+            await app.process_panel_actions_once()
+        self.assertFalse(read_result(self.config.data_dir, request_id)['ok'])
+        self.assertEqual(self.webhost.load_room(self.key), room)
+        self.assertEqual(self.store.yaml_path(self.key, 'player.yaml').read_bytes(), YAML)
+        restart.assert_called_once_with(self.thread, self.key)
+        self.assertNotIn(self.key, app._cleaning_sessions)
+
+    async def test_reset_removes_current_gameplay_notices_but_keeps_other_conversation(self):
+        await self.ready_session()
+        self.store.set_ui(self.key, ready_message_id=None, starting_message_id=None)
+        self.notices = [self.notice(300, '🎯 Offline ha realizado goal.'),
+                        self.notice(301, '💡 **Hint** del slot Offline'),
+                        self.notice(302, '🏖️ Offline ha hecho un Sandy'),
+                        self.notice(303, '✅ YAML aceptado'),
+                        self.notice(304, '💡 un comentario de otra persona', author_id=7)]
+        await app.reset_session_to_preparation(self.key)
+        for message in self.notices[:3]:
+            message.delete.assert_awaited_once()
+        for message in self.notices[3:]:
+            message.delete.assert_not_awaited()
+
+    async def test_old_room_command_cannot_restore_tracker_after_reset_during_http(self):
+        room = await self.ready_session()
+        self.store.set_ui(self.key, tracker_url=None)
+        async def delayed_tracker(key):
+            await app.reset_session_to_preparation(key)
+            return 'https://example.invalid/tracker/old'
+        interaction = SimpleNamespace(channel=self.thread, guild_id=123,
+                                      response=SimpleNamespace(send_message=AsyncMock()))
+        with patch.object(self.webhost, 'get_tracker_url', side_effect=delayed_tracker):
+            await app.seed_room.callback(interaction)
+        self.assertIsNone(self.webhost.load_room(self.key))
+        self.assertNotIn('tracker_url', self.store.ui(self.key))
+        text = interaction.response.send_message.await_args.args[0]
+        self.assertIn('volvió a preparación', text)
+        self.assertNotIn(room.room_url, text)
 
     async def test_old_participation_button_cannot_recreate_session_after_restart(self):
         await app.delete_local_session(self.key, reason="offline test")

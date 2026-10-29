@@ -127,8 +127,10 @@ class App:
         actions.pack(side="bottom", fill="x", pady=(8, 0))
         self.btn_remove_file = ttk.Button(actions, text="Eliminar archivo seleccionado", command=self.remove_selected_file)
         self.btn_remove_file.pack(side="left")
+        self.btn_reset_session = ttk.Button(actions, text="Volver a preparación", command=self.reset_selected_session)
+        self.btn_reset_session.pack(side="left", padx=8)
         self.btn_remove_session = ttk.Button(actions, text="Eliminar sesión seleccionada", command=self.remove_selected_session)
-        self.btn_remove_session.pack(side="left", padx=8)
+        self.btn_remove_session.pack(side="left")
         header = ttk.Frame(self.sessions_tab)
         header.pack(fill="x", pady=(0, 6))
         self.session_summary = ttk.Label(header, text="Leyendo sesiones…")
@@ -282,6 +284,9 @@ class App:
                    and self._pending_action is None and not self._configuring)
         self.btn_remove_file.configure(state="normal" if enabled and self._selected_file() else "disabled")
         self.btn_remove_session.configure(state="normal" if enabled and self._selected_session() else "disabled")
+        if hasattr(self, "btn_reset_session"):
+            session = self._selected_session()
+            self.btn_reset_session.configure(state="normal" if enabled and session and session.status != "Preparando" else "disabled")
 
     def _can_manage_sessions(self) -> bool:
         if self._pending_action is not None:
@@ -323,6 +328,23 @@ class App:
         ):
             return
         self._submit_session_action("delete_session", session.key)
+
+    def reset_selected_session(self) -> None:
+        if not self._can_manage_sessions():
+            return
+        session = self._selected_session()
+        if session is None or session.status == "Preparando":
+            return
+        if not messagebox.askyesno(
+            "Volver a preparación",
+            f"¿Volver a preparar «{session.name}» con los mismos archivos?\n\n"
+            "Se borrarán la seed local, el progreso, los hints y los datos de la sala anterior. "
+            "Se retirarán los avisos de sala de Darwin en el hilo.\n\n"
+            "Se conservan los YAML, APWorld, jugadores y ajustes para generar otra partida.\n\n"
+            "La sala anterior seguirá existiendo en archipelago.gg: su servicio no ofrece borrado desde el bot.",
+        ):
+            return
+        self._submit_session_action("reset_session", session.key)
 
     def _submit_session_action(self, action: str, key: str, **options) -> None:
         data_dir = self.runner.data_dir

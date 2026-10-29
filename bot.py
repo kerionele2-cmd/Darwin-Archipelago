@@ -799,7 +799,7 @@ async def prepare_hosted_room(thread: discord.Thread, key: str, room) -> None:
     if store.ui(key).get("starting_room_url") == room.room_url:
         return
     try:
-        await thread.send(
+        message = await thread.send(
             "⏳ **La sala fue creada y está esperando un puerto.** "
             "Darwin avisará aquí cuando esté lista para jugar.\n"
             f"[Abrir sala oficial]({room.room_url})",
@@ -809,7 +809,7 @@ async def prepare_hosted_room(thread: discord.Thread, key: str, room) -> None:
         log.warning("No pude publicar el aviso de inicio de la sala de %s.", key)
         return
     if store.exists(key) and not store.is_deleted(key):
-        store.set_ui(key, starting_room_url=room.room_url)
+        store.set_ui(key, starting_room_url=room.room_url, starting_message_id=message.id)
 
 
 async def invalidate_remote_room(key: str) -> None:
@@ -2153,8 +2153,13 @@ async def seed_room(interaction:discord.Interaction):
         if not room: raise StateError("No hay una sala oficial asociada a este hilo.")
         tracker=store.ui(key).get("tracker_url")
         if not tracker:
-            try: tracker=await webhost.get_tracker_url(key); store.set_ui(key,tracker_url=tracker)
+            try: tracker=await webhost.get_tracker_url(key)
             except WebHostError: pass
+        current = webhost.load_room(key)
+        if key in _cleaning_sessions or current is None or current.room_url != room.room_url:
+            raise StateError("La sala cambió o la sesión volvió a preparación. Vuelve a consultar su panel.")
+        if tracker:
+            store.set_ui(key, tracker_url=tracker)
         await interaction.response.send_message(f"🌐 {room.room_url}\n🖥️ `{room.address}`"+(f"\n📊 {tracker}" if tracker else ""),ephemeral=True)
     except StateError as exc: await interaction.response.send_message(f"❌ {exc}",ephemeral=True)
 
@@ -2200,7 +2205,7 @@ _hint_catalog_failures: dict[str, tuple[float, str]] = {}
 async def ensure_hint_catalog(key: str, *, force: bool = False) -> asyncio.Task | None:
     if not force and engine.hint_catalog(key) is not None:
         return None
-    if engine.is_generating(key) or not store.exists(key) or store.is_deleted(key):
+    if key in _cleaning_sessions or engine.is_generating(key) or not store.exists(key) or store.is_deleted(key):
         return None
     task = hint_catalog_tasks.get(key)
     if task is not None and not task.done():
@@ -2546,6 +2551,136 @@ async def _panel_action_thread(key: str) -> discord.Thread | None:
         return None
 
 
+async def _remove_previous_room_notices(thread: discord.Thread, key: str, room, ui: dict) -> bool:
+    """Remove Darwin's room messages, keeping uploads and the reusable panel.
+
+    History also finds notices sent by old versions before message IDs were
+    recorded. Matching is restricted to this bot and this session's old URLs.
+    """
+    protected = {r.source_message_id for r in (*store.yaml_records(key), *store.apworld_records(key))}
+    protected.update(a["message_id"] for a in _attachment_check_aliases(key).values())
+    protected.update((ui.get("panel_message_id"), (store.event(key) or {}).get("event_message_id")))
+    protected = {int(value) for value in protected if value and str(value).isdigit()}
+    known = {int(value) for name in ("ready_message_id", "starting_message_id", "final_message_id")
+             if (value := ui.get(name)) and str(value).isdigit()} - protected
+    urls = [ui.get("tracker_url")]
+    if room is not None:
+        urls.extend((room.room_url, room.seed_url))
+    patterns = [re.compile(re.escape(url.rstrip("/")) + r"(?![A-Za-z0-9_-])")
+                for url in urls if isinstance(url, str) and url]
+    bot_id = getattr(bot.user, "id", None)
+    if bot_id is None:
+        return False
+    removed: set[int] = set()
+    complete = True
+
+    async def remove(message) -> None:
+        nonlocal complete
+        if message.id in protected or getattr(message.author, "id", None) != bot_id:
+            return
+        try:
+            await message.delete()
+            removed.add(message.id)
+        except discord.NotFound:
+            removed.add(message.id)
+        except discord.HTTPException:
+            complete = False
+
+    try:
+        async for message in thread.history(limit=None, oldest_first=True):
+            if message.id in protected or getattr(message.author, "id", None) != bot_id:
+                continue
+            payload = str(message.content or "") + json.dumps(
+                [embed.to_dict() for embed in message.embeds], ensure_ascii=False,
+            )
+            diagnostic = any(attachment.filename == "generation_error.log" for attachment in message.attachments)
+            activity = (room is not None and discord.utils.snowflake_time(message.id).timestamp() >= room.created_at
+                        and str(message.content or "").startswith((
+                            "🎯 ", "🏖️ ", "💡 ", "🔁 **La sala cambió de dirección.",
+                            "⚠️ La seed es válida, pero Darwin no pudo preparar", "⚠️ La sala está lista, pero",
+                        )))
+            if message.id in known or diagnostic or activity or any(pattern.search(payload) for pattern in patterns):
+                await remove(message)
+    except discord.HTTPException:
+        complete = False
+        log.warning("No pude revisar todos los avisos de la sala anterior de %s.", key)
+    for message_id in known - removed:
+        try:
+            await remove(await thread.fetch_message(message_id))
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            complete = False
+    return complete
+
+
+async def reset_session_to_preparation(key: str) -> str:
+    async with _message_removal_locks.setdefault(key, asyncio.Lock()):
+        if key in _cleaning_sessions or not store.exists(key) or store.is_deleted(key):
+            raise StateError("La sesión se está modificando o ya no existe.")
+        if (engine.is_generating(key) or key in _generation_starting
+                or (key in _generation_tasks and not _generation_tasks[key].done())):
+            raise StateError("Detén la generación o espera a que termine la subida antes de volver a preparación.")
+        if key in _pending_session_cleanup or _cleanup_marker_path(key).exists():
+            raise StateError("Esta sesión tiene una eliminación pendiente; no se puede volver a preparar.")
+        room, ui = webhost.load_room(key), store.ui(key)
+        _cleaning_sessions.add(key)
+        thread = None
+        reset = False
+        try:
+            tasks = []
+            for mapping in (room_monitor_tasks, hint_catalog_tasks):
+                task = mapping.pop(key, None)
+                if task is not None and task is not asyncio.current_task():
+                    task.cancel()
+                    tasks.append(task)
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            thread = await _panel_action_thread(key)
+            await store.reset_to_preparation(key)
+            reset = True
+            _event_generation_progress.pop(key, None)
+            _recent_hints.pop(key, None)
+            _hint_catalog_failures.pop(key, None)
+            for mapping in (pending_release_actors, recent_goals):
+                for entry in [entry for entry in mapping if entry[0] == key]:
+                    mapping.pop(entry, None)
+            notices_clean = thread is not None
+            panel_updated = thread is not None
+            if thread is not None:
+                try:
+                    notices_clean = await _remove_previous_room_notices(thread, key, room, ui)
+                except Exception:
+                    notices_clean = False
+                    log.exception("La sesión %s está preparada; no pude retirar todos sus avisos anteriores.", key)
+                try:
+                    # Older panels can have connection details or a seed ZIP in
+                    # their content/attachments as well as their old embed.
+                    if thread.archived is True:
+                        await thread.edit(archived=False, locked=False, reason="Partida devuelta a preparación desde Darwin Panel")
+                    message_id = ui.get("panel_message_id")
+                    if message_id:
+                        try:
+                            await thread.get_partial_message(int(message_id)).edit(content=None, attachments=[])
+                        except discord.NotFound:
+                            pass  # refresh_panel creates a replacement.
+                    await refresh_panel(thread, key)
+                except Exception:
+                    panel_updated = False
+                    log.exception("La sesión %s está preparada; no pude actualizar su panel de Discord.", key)
+            message = "Sesión en preparación. Se conservan los mismos YAML, APWorld, jugadores y ajustes."
+            if not notices_clean or not panel_updated:
+                message += " No pude limpiar o actualizar todos los mensajes de Discord; revisa los permisos y CMD / Consola."
+            if room is not None:
+                message += " La sala anterior sigue existiendo en archipelago.gg."
+            return message
+        finally:
+            _cleaning_sessions.discard(key)
+            # A locked file must not leave a still-saved room without monitoring.
+            if not reset and thread is not None and webhost.load_room(key) is not None:
+                ensure_room_monitor(thread, key)
+
+
 async def apply_panel_action(request: dict) -> str:
     """The bot, rather than a second store in Tk, owns all session mutations."""
     key = request["key"]
@@ -2553,6 +2688,8 @@ async def apply_panel_action(request: dict) -> str:
         raise StateError("Esta sesión ya no existe. Actualiza la lista.")
     if key in _cleaning_sessions:
         raise StateError("La sesión ya se está modificando. Espera y vuelve a intentarlo.")
+    if request["action"] == "reset_session":
+        return await reset_session_to_preparation(key)
     if request["action"] == "delete_session":
         # Read identifiers first. Never refresh a removed session from default state.
         ui, event = store.ui(key), store.event(key) or {}
