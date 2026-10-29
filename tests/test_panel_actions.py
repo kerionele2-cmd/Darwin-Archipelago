@@ -64,13 +64,13 @@ class PanelActionTests(unittest.TestCase):
 
     def test_preparing_session_has_no_reset_action_and_canceling_keeps_room(self):
         self.app._update_action_controls()
-        self.app.btn_reset_session.configure.assert_called_with(state='disabled')
+        self.assertEqual(self.app.btn_reset_session.configure.call_args.kwargs['state'], 'disabled')
         with patch.object(self.app, '_submit_session_action') as submit:
             self.app.reset_selected_session()
         submit.assert_not_called()
         self.app._sessions_by_key[self.session.key] = SessionOverview(self.session.key, self.session.name, 'Generada', self.session.files)
         self.app._update_action_controls()
-        self.app.btn_reset_session.configure.assert_called_with(state='normal')
+        self.assertEqual(self.app.btn_reset_session.configure.call_args.kwargs['state'], 'normal')
         with patch('darwin_panel.messagebox.askyesno', return_value=False), patch.object(self.app, '_submit_session_action') as submit:
             self.app.reset_selected_session()
         submit.assert_not_called()

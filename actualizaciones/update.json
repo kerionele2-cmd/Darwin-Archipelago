@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Corrige la instalación en Windows al guardar respaldos. Si una instalación falla, muestra su motivo y verifica la versión antes de reabrir el panel. Incluye Volver a preparación conservando YAML/APWorld.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.4.2-1f0668d84669.zip",
+  "notes": "Botones de Sesiones en orden Eliminar sesión, Eliminar archivo y Volver a preparación. Acciones disponibles con fondos rojo, naranja y azul y texto blanco en negrita; acciones deshabilitadas en gris.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.4.3-7214373063e7.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "1f0668d84669f7de50f81db9cacdd00c31298f75385d056332c4cda3fdfecd19",
-  "size": 163276,
-  "version": "1.4.2"
+  "sha256": "7214373063e7fd48327feaa291a84ffccecc9fe2c65ff5180549536eaf33c6c6",
+  "size": 163718,
+  "version": "1.4.3"
 }

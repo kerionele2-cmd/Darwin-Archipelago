@@ -42,6 +42,13 @@ from status_panel import release_panel
 ROOT = Path(__file__).resolve().parent
 MAX_LOG_LINES = 1500
 SESSION_REFRESH_SECONDS = 3.0
+SESSION_ACTION_COLORS = {
+    "delete_session": ("#b42318", "#912018"),
+    "remove_input": ("#b45309", "#92400e"),
+    "reset_session": ("#1d4ed8", "#1e40af"),
+}
+DISABLED_ACTION_BACKGROUND = "#e5e7eb"
+DISABLED_ACTION_FOREGROUND = "#6b7280"
 STATES = {
     "off": ("APAGADO", "#c0392b", "Darwin está apagado"),
     "starting": ("ENCENDIENDO…", "#d68910", "Arrancando, espera unos segundos"),
@@ -127,12 +134,24 @@ class App:
         self.action_status.pack(side="bottom", fill="x", pady=(5, 0))
         actions = ttk.Frame(self.sessions_tab)
         actions.pack(side="bottom", fill="x", pady=(8, 0))
-        self.btn_remove_file = ttk.Button(actions, text="Eliminar archivo seleccionado", command=self.remove_selected_file)
-        self.btn_remove_file.pack(side="left")
-        self.btn_reset_session = ttk.Button(actions, text="Volver a preparación", command=self.reset_selected_session)
-        self.btn_reset_session.pack(side="left", padx=8)
-        self.btn_remove_session = ttk.Button(actions, text="Eliminar sesión seleccionada", command=self.remove_selected_session)
+        # Classic Tk buttons honor these colors on Windows as well; the native
+        # ttk theme can ignore custom button backgrounds.
+        def action_button(text, command, action):
+            return tk.Button(
+                actions, text=text, command=command, state="disabled",
+                font=("Segoe UI", 9, "bold"), padx=10, pady=7,
+                bg=DISABLED_ACTION_BACKGROUND, fg="white",
+                disabledforeground=DISABLED_ACTION_FOREGROUND,
+                activebackground=SESSION_ACTION_COLORS[action][1], activeforeground="white",
+                relief="flat", borderwidth=0, highlightthickness=1,
+                highlightbackground=DISABLED_ACTION_BACKGROUND, highlightcolor="#111827",
+            )
+        self.btn_remove_session = action_button("Eliminar sesión seleccionada", self.remove_selected_session, "delete_session")
         self.btn_remove_session.pack(side="left")
+        self.btn_remove_file = action_button("Eliminar archivo seleccionado", self.remove_selected_file, "remove_input")
+        self.btn_remove_file.pack(side="left", padx=8)
+        self.btn_reset_session = action_button("Volver a preparación", self.reset_selected_session, "reset_session")
+        self.btn_reset_session.pack(side="left")
         header = ttk.Frame(self.sessions_tab)
         header.pack(fill="x", pady=(0, 6))
         self.session_summary = ttk.Label(header, text="Leyendo sesiones…")
@@ -284,11 +303,20 @@ class App:
             return
         enabled = (self.runner.running and self.runner.state == "on" and not self.stopping
                    and self._pending_action is None and not self._configuring)
-        self.btn_remove_file.configure(state="normal" if enabled and self._selected_file() else "disabled")
-        self.btn_remove_session.configure(state="normal" if enabled and self._selected_session() else "disabled")
+        self._set_session_action_state(self.btn_remove_file, enabled and self._selected_file(), "remove_input")
+        self._set_session_action_state(self.btn_remove_session, enabled and self._selected_session(), "delete_session")
         if hasattr(self, "btn_reset_session"):
             session = self._selected_session()
-            self.btn_reset_session.configure(state="normal" if enabled and session and session.status != "Preparando" else "disabled")
+            self._set_session_action_state(self.btn_reset_session, enabled and session and session.status != "Preparando", "reset_session")
+
+    @staticmethod
+    def _set_session_action_state(button, enabled, action: str) -> None:
+        background = SESSION_ACTION_COLORS[action][0] if enabled else DISABLED_ACTION_BACKGROUND
+        button.configure(
+            state="normal" if enabled else "disabled", background=background,
+            foreground="white" if enabled else DISABLED_ACTION_FOREGROUND,
+            highlightbackground=background, cursor="hand2" if enabled else "arrow",
+        )
 
     def _can_manage_sessions(self) -> bool:
         if self._pending_action is not None:
