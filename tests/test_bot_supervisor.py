@@ -57,7 +57,7 @@ class SupervisorProcessTests(unittest.TestCase):
         self.saved.parent.mkdir(parents=True)
         self.saved.write_bytes(b'{"event":{"name":"unchanged game"}}')
         (self.root / 'bot.py').write_text(FAKE_BOT)
-        for name in ('bot_supervisor.py', 'process_lifetime.py', 'status_panel.py'):
+        for name in ('bot_supervisor.py', 'process_lifetime.py', 'status_panel.py', 'update_lock.py'):
             shutil.copyfile(ROOT/name, self.root/name)
         (self.root/'.env').write_text(f'DISCORD_TOKEN=offline-fixture\nDATA_DIR={self.data}\nARCHIPELAGO_LOBBY_CHANNEL_ID=\n')
         self.environment = dict(os.environ, DATA_DIR=str(self.data), DISCORD_TOKEN='offline-fixture',

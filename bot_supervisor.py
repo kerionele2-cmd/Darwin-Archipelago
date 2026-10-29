@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from process_lifetime import BotProcessTree
+from update_lock import InstallationLease
 
 
 ROOT = Path(__file__).resolve().parent
@@ -82,6 +82,34 @@ def release_owned_status(data_dir: Path, instance_id: str) -> None:
 
 
 def supervise(root: Path = ROOT, owner_stream=None, grace_seconds: float = STOP_GRACE_SECONDS) -> int:
+    # Hold this until cleanup and the offline notification finish, not merely
+    # until the owning panel disappears. An updater must not race that shutdown.
+    with InstallationLease(root, "bot"):
+        _require_complete_installation(root)
+        return _supervise(root, owner_stream, grace_seconds)
+
+
+def _require_complete_installation(root: Path) -> None:
+    # Check while holding the bot lease, before loading any updatable worker
+    # modules. Recovery itself belongs to INICIAR.bat and needs both leases.
+    try:
+        (root / ".updates" / "journal.json").lstat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise RuntimeError(
+            "No se pudo comprobar una actualización pendiente. "
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+        ) from None
+    raise RuntimeError(
+        "Hay una actualización interrumpida. "
+        "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+    )
+
+
+def _supervise(root: Path, owner_stream, grace_seconds: float) -> int:
+    from process_lifetime import BotProcessTree
+
     owner_stream = owner_stream if owner_stream is not None else sys.stdin.buffer
     owner_ended = threading.Event()
     threading.Thread(target=watch_owner, args=(owner_stream, owner_ended), daemon=True).start()

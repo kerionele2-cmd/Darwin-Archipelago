@@ -345,7 +345,74 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     return outcome['ok']
 
 
+def _update_recovery_pending() -> bool:
+    directory = ROOT / '.updates'
+    journal = directory / 'journal.json'
+    try:
+        if directory.is_symlink() or directory.is_junction():
+            return True
+        journal.lstat()  # also detects a dangling journal symlink
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise RuntimeError(
+            'No se pudo comprobar la recuperación de una actualización. '
+            'No se abrirá Darwin hasta revisar sus archivos.'
+        ) from None
+    return True
+
+
+def _apply_startup_update(original_args: list[str]) -> None:
+    try:
+        from actualizador import UpdateRecoveryRequired, apply_pending
+    except ImportError:
+        if _update_recovery_pending():
+            # A half-installed updater may depend on a module not yet replaced.
+            # Never fall through to importing a mixture of program versions.
+            raise RuntimeError(
+                'Hay una actualización interrumpida pendiente de recuperación. '
+                'No se abrirá Darwin hasta restaurar los archivos de esa actualización.'
+            ) from None
+        print('No se pudo cargar el actualizador; se abrirá la versión instalada.')
+        return
+    try:
+        installed = apply_pending(ROOT, automatic=True)
+    except UpdateRecoveryRequired:
+        # Opening partially replaced files could start an inconsistent bot.
+        # Leave the recovery journal intact and show the existing startup error.
+        raise
+    except Exception:
+        if _update_recovery_pending():
+            raise RuntimeError(
+                'La recuperación de una actualización interrumpida no pudo completarse. '
+                'No se abrirá Darwin con archivos de distintas versiones.'
+            ) from None
+        # Updates are optional to startup: an unavailable update must never
+        # prevent the already installed version from opening. The updater
+        # records its detailed result locally, without printing credentials.
+        print('No se pudo aplicar la actualización pendiente; se abrirá la versión instalada.')
+        return
+    if installed:
+        # Replace this launcher's old in-memory code before importing any app
+        # modules from the newly installed version. This never starts the bot.
+        os.execv(sys.executable, [sys.executable, str(ROOT / 'iniciar_darwin.py'), *original_args])
+
+
+def _run_panel() -> int:
+    from update_lock import InstallationLease
+    with InstallationLease(ROOT, 'panel'):
+        preparar_entorno(ROOT)
+        if not configurar(ROOT):
+            return 0
+        import gc
+        gc.collect()  # Release setup Tk objects on their owning thread.
+        from darwin_panel import App
+        App().run()
+    return 0
+
+
 def main(argv=None) -> int:
+    original_args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description='Abrir Darwin desde INICIAR.bat.')
     parser.add_argument('--check', action='store_true', help='Comprobar dependencias sin abrir ni conectar el bot.')
     parser.add_argument('--preparar', action='store_true', help='Preparar dependencias sin abrir el panel.')
@@ -365,21 +432,17 @@ def main(argv=None) -> int:
         ready = entorno_disponible(ROOT)
         print('Entorno de Darwin disponible.' if ready else 'Falta preparar el entorno de Darwin.')
         return 0 if ready else 1
-    preparar_entorno(ROOT)
     if args.preparar:
+        preparar_entorno(ROOT)
         return 0
-    if not args.panel:
-        python = python_del_entorno(ROOT)
-        if os.name == 'nt' and python.with_name('pythonw.exe').exists():
-            python = python.with_name('pythonw.exe')
-        subprocess.Popen([str(python), str(ROOT / 'iniciar_darwin.py'), '--panel'], cwd=ROOT)
-        return 0
-    if not configurar(ROOT):
-        return 0
-    import gc
-    gc.collect()  # Release the setup window on its owning thread before the panel starts workers.
-    from darwin_panel import App
-    App().run()
+    _apply_startup_update(original_args)
+    if args.panel:
+        return _run_panel()
+    preparar_entorno(ROOT)
+    python = python_del_entorno(ROOT)
+    if os.name == 'nt' and python.with_name('pythonw.exe').exists():
+        python = python.with_name('pythonw.exe')
+    subprocess.Popen([str(python), str(ROOT / 'iniciar_darwin.py'), '--panel'], cwd=ROOT)
     return 0
 
 

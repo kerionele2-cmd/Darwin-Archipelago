@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import logging
 import os
@@ -10,6 +11,33 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
+
+# Legacy launchers can run this file directly instead of using the panel's
+# supervisor. Protect that process before importing any updatable bot modules;
+# managed workers already have a lease held by their supervisor. Register the
+# release first so later shutdown handlers still run while files are protected.
+if __name__ == "__main__" and not os.environ.get("DARWIN_MANAGED_INSTANCE_ID"):
+    from update_lock import InstallationLease
+
+    _direct_bot_lease = InstallationLease(Path(__file__).resolve().parent, "bot")
+    _direct_bot_lease.__enter__()
+    atexit.register(_direct_bot_lease.close)
+    # Recovery needs both installation leases, so a direct bot must leave it
+    # to the launcher rather than loading files left by an interrupted update.
+    try:
+        (Path(__file__).resolve().parent / ".updates" / "journal.json").lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise RuntimeError(
+            "No se pudo comprobar una actualización pendiente. "
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+        ) from None
+    else:
+        raise RuntimeError(
+            "Hay una actualización interrumpida. "
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+        )
 
 import discord
 from discord import app_commands

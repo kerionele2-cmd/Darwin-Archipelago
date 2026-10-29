@@ -81,7 +81,31 @@ Darwin/
 
 La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No muevas un entorno virtual antiguo a mano: el primer inicio prepara uno para esta instalación. No enciendas las dos copias a la vez. No publiques las carpetas de datos ni el archivo de configuración.
 
-Para actualizar una copia que ya tiene **INICIAR.bat** y la carpeta **Darwin**, descarga [solo los archivos de esta actualización](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/mejoras_panel_sesiones.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
+Para añadir las actualizaciones automáticas a una copia anterior, descarga [la actualización de Darwin](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/actualizaciones_automaticas.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
+
+## Actualizaciones desde el panel
+
+Abre **Actualizaciones → Conectar GitHub**. El repositorio es privado: necesitas una cuenta de GitHub con acceso y **Git para Windows con Git Credential Manager** instalado. Completa el inicio de sesión en el navegador si se solicita. Git guarda el acceso en este PC; no necesitas copiar ni compartir tokens. Esta conexión se hace una vez mientras el acceso siga siendo válido.
+
+La opción **Buscar y descargar actualizaciones automáticamente** está activada por defecto. Darwin busca al abrir el panel y después cada hora. Descarga las versiones nuevas en segundo plano y las instala la próxima vez que abras **INICIAR.bat**, cuando el panel y el bot estén cerrados. Una descarga no apaga el bot ni interrumpe una generación. Después de instalar, el panel se abre con Darwin apagado; tú decides cuándo encenderlo.
+
+También puedes pulsar **Buscar ahora** y, cuando haya una versión descargada y el bot esté apagado, **Instalar y abrir el panel**. Si desactivas la opción automática, las búsquedas y la instalación desde esos botones siguen disponibles.
+
+Las actualizaciones conservan `.env`, `data/`, los YAML y APWorld guardados, `permisos_discord.json`, `.venv/` y todo `Archipelago/`. Se comprueba la integridad del paquete antes de instalarlo y se conserva un respaldo del código anterior. Si se interrumpe una instalación, el siguiente inicio comprueba su estado antes de abrir el panel. Las preferencias, descargas y respaldos del actualizador se guardan en `Darwin/.updates/`; esa carpeta no contiene el acceso de GitHub.
+
+Este mecanismo actualiza el código de Darwin. Si una versión necesita cambiar Python, las dependencias o el runtime de Archipelago, el panel indicará que debes usar la instalación completa. Un fallo de conexión permite seguir usando la versión instalada y volver a buscar más tarde.
+
+### Publicar una versión nueva
+
+Desde el repositorio de desarrollo, actualiza el número de `VERSION.txt` y ejecuta con Python 3.12:
+
+```bash
+python publicar_actualizacion.py --notas "Descripción breve de los cambios de esta versión"
+```
+
+El comando prepara un ZIP con los módulos de Darwin, un ZIP para la primera actualización manual y `actualizaciones/update.json`. No incluye la configuración privada, las sesiones, el entorno virtual ni Archipelago. El paquete automático lleva la versión y parte de su SHA-256 en el nombre; conserva los paquetes ya publicados sin modificarlos.
+
+Confirma y publica juntos el código, `actualizaciones/update.json`, el paquete correspondiente dentro de `actualizaciones/paquetes/` y `actualizaciones/actualizaciones_automaticas.zip` en la rama `main`. El manifiesto solo debe anunciar un paquete ya completo. Si cambias las dependencias, Python o Archipelago, prepara también una distribución completa para las instalaciones que no sean compatibles con la actualización de código.
 
 ## Administrador de Darwin
 
@@ -181,7 +205,7 @@ La limpieza detiene las tareas de esa sesión y borra su carpeta completa: YAMLs
 
 Si el tracker no responde o sus datos están incompletos, conserva la sesión y vuelve a comprobarla más tarde. Si un archivo bloqueado impide terminar el borrado, guarda un pequeño marcador en `data/.session-cleanup/` para reintentarlo incluso después de reiniciar. Si configuraste `DATA_DIR` para usar los datos de la instalación anterior, la limpieza se aplica a esa misma carpeta.
 
-Para actualizar una instalación, apaga Darwin, sustituye el código conservando tu `.env`, `data/` y entorno virtual, y vuelve a encenderlo. No ejecutes las dos copias a la vez.
+Para actualizar una instalación, utiliza la pestaña **Actualizaciones** o sustituye el código con Darwin apagado, conservando tu `.env`, `data/` y entorno virtual. No ejecutes las dos copias a la vez.
 
 Las pruebas de esta función se ejecutan desde la carpeta principal con:
 

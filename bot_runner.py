@@ -70,7 +70,7 @@ class BotRunner:
             raise RunnerError("No existe .env. Copia .env.example a .env y configura DISCORD_TOKEN.")
         if not (self.project_dir / "bot.py").exists():
             raise RunnerError("No encuentro bot.py en esta carpeta.")
-        for helper in ("bot_supervisor.py", "process_lifetime.py"):
+        for helper in ("bot_supervisor.py", "process_lifetime.py", "update_lock.py"):
             if not (self.project_dir / helper).is_file():
                 raise RunnerError(f"Falta {helper}. Reemplaza todos los archivos incluidos en la actualización.")
 

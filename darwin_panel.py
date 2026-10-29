@@ -6,8 +6,16 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":
+    # Enter through recovery and its installation lease before importing any
+    # app dependencies, including when an older BAT opens this script directly.
+    from iniciar_darwin import main
+    raise SystemExit(main(["--panel"]))
+
 import sys
+import os
 import queue
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -48,6 +56,7 @@ class App:
         self.env = self.runner.environment
         self.stopping = False
         self._closing = False
+        self._update_restarting = False
         self._session_updates: queue.Queue[tuple[Path, SessionSnapshot]] = queue.Queue()
         self._sessions_loading = False
         self._next_session_refresh = 0.0
@@ -89,6 +98,8 @@ class App:
         self.log_tab = ttk.Frame(self.tabs)
         self.tabs.add(self.sessions_tab, text="Sesiones")
         self.tabs.add(self.log_tab, text="CMD / Consola")
+        self.updates_page = ttk.Frame(self.tabs)
+        self.tabs.add(self.updates_page, text="Actualizaciones")
         self._build_sessions_tab()
         console_actions = ttk.Frame(self.log_tab, padding=6)
         console_actions.pack(fill="x")
@@ -99,6 +110,9 @@ class App:
         self.log = scrolledtext.ScrolledText(self.log_tab, height=14, font=("Consolas", 9), bg="#111", fg="#ddd",
                                              insertbackground="#ddd", state="disabled")
         self.log.pack(fill="both", expand=True)
+        from update_tab import UpdatesTab
+        self.updates = UpdatesTab(self.updates_page, ROOT,
+                                  can_install=self.can_install_update, install=self.install_update)
         self.render()
         self.root.after(300, self.tick)
         self._request_sessions_refresh(force=True)
@@ -442,6 +456,8 @@ class App:
             self._request_sessions_refresh(force=True)
 
     def turn_on(self) -> None:
+        if getattr(self, "_update_restarting", False):
+            return
         try:
             self.runner.start()
             self.env = self.runner.environment
@@ -490,6 +506,8 @@ class App:
         self.render()
 
     def tick(self) -> None:
+        if hasattr(self, "updates"):
+            self.updates.tick()
         self._apply_action_updates()
         self._poll_session_action()
         self._apply_session_updates()
@@ -516,15 +534,45 @@ class App:
         self.render()
         self.root.after(300, self.tick)
 
+    def can_install_update(self) -> bool:
+        return (not self.runner.running and not self.stopping
+                and self._pending_action is None and not self._configuring
+                and not self._closing and not self._update_restarting)
+
+    def install_update(self) -> None:
+        if not self.can_install_update():
+            return
+        self._update_restarting = True
+        try:
+            subprocess.Popen(
+                [str(self.runner.python_path()), str(ROOT / "actualizador.py"),
+                 "--install-and-open", "--root", str(ROOT)],
+                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except OSError:
+            self._update_restarting = False
+            messagebox.showerror("Actualización", "No se pudo iniciar la instalación. Puedes volver a intentarlo.")
+            return
+        self._closing = True
+        if hasattr(self, "updates"):
+            self.updates.closed = True
+        self.root.destroy()
+
     def on_close(self) -> None:
         if getattr(self, "_closing", False):
             return
         self._closing = True
+        if hasattr(self, "updates"):
+            self.updates.closed = True
         if self.runner.running:
             self.badge.configure(text="APAGANDO…", bg="#d68910")
             self.root.update_idletasks()
             if not self.runner.stop():
                 self._closing = False
+                if hasattr(self, "updates"):
+                    self.updates.closed = False
                 messagebox.showerror("Darwin Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
                 self.render()
                 return
@@ -539,7 +587,3 @@ class App:
             # WM_DELETE_WINDOW. Hard process termination is covered by the pipe.
             if self.runner.running and self.runner.stop():
                 self._announce_off()
-
-
-if __name__ == "__main__":
-    App().run()
