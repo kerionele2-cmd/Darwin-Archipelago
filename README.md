@@ -93,6 +93,10 @@ También puedes pulsar **Buscar ahora** y, cuando haya una versión descargada y
 
 Las actualizaciones conservan `.env`, `data/`, los YAML y APWorld guardados, `permisos_discord.json`, `.venv/` y todo `Archipelago/`. Se comprueba la integridad del paquete antes de instalarlo y se conserva un respaldo del código anterior. Si se interrumpe una instalación, el siguiente inicio comprueba su estado antes de abrir el panel. Las preferencias, descargas y respaldos del actualizador se guardan en `Darwin/.updates/`; esa carpeta no contiene el acceso de GitHub.
 
+Desde 1.4.2, un fallo de instalación muestra un aviso y conserva su motivo visible en **Actualizaciones**, aunque la siguiente búsqueda vuelva a descargar la versión nueva. Se comprueba la versión instalada antes de dar por terminado el reinicio. Si la instalación está ocupada, el instalador no abre un segundo panel ni interrumpe el bot.
+
+Si una copia 1.4.0 o 1.4.1 en Windows vuelve a abrirse con la misma versión después de instalar, reemplaza sus archivos una vez con el [ZIP manual actualizado](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/actualizaciones_automaticas.zip), con el bot y el panel cerrados. Esas versiones intentaban sincronizar un respaldo abierto solo para lectura; Windows requiere un archivo abierto para escritura para esa operación. La reparación conserva los datos y permite instalar automáticamente las versiones siguientes.
+
 Este mecanismo actualiza el código de Darwin. Si una versión necesita cambiar Python, las dependencias o el runtime de Archipelago, el panel indicará que debes usar la instalación completa. Un fallo de conexión permite seguir usando la versión instalada y volver a buscar más tarde.
 
 ### Publicar una versión nueva

@@ -113,6 +113,8 @@ class App:
         from update_tab import UpdatesTab
         self.updates = UpdatesTab(self.updates_page, ROOT,
                                   can_install=self.can_install_update, install=self.install_update)
+        if self.updates.installation_issue:
+            self.tabs.select(self.updates_page)
         self.render()
         self.root.after(300, self.tick)
         self._request_sessions_refresh(force=True)

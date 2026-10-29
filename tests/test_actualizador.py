@@ -127,6 +127,78 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(updater.last_result(self.root)['status'], 'installed')
         self.assert_private_unchanged()
 
+    def test_installation_never_flushes_a_read_only_backup_handle_on_windows(self):
+        self.stage()
+        fsync = os.fsync
+        def windows_fsync(descriptor):
+            if os.name == 'posix':
+                import fcntl
+                if fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+                    raise OSError(9, 'Windows _commit cannot flush a read-only handle')
+            return fsync(descriptor)
+        with patch('actualizador.os.fsync', side_effect=windows_fsync):
+            self.assertTrue(updater.apply_pending(self.root), updater.last_result(self.root))
+        self.assertEqual(updater.current_version(self.root), '1.4.0')
+        backups = list((self.root/'.updates/backups').glob('*/VERSION.txt'))
+        self.assertEqual(len(backups), 1)
+        self.assertIn(b'1.3.10', backups[0].read_bytes())
+        self.assert_private_unchanged()
+
+    def test_manual_install_reopens_the_updated_panel_only_after_verifying_version(self):
+        self.stage()
+        with patch('actualizador._show_install_error') as error, patch('actualizador.subprocess.Popen') as reopen:
+            self.assertEqual(updater._install_and_open(self.root), 0)
+        error.assert_not_called()
+        self.assertEqual(updater.current_version(self.root), '1.4.0')
+        self.assertEqual(reopen.call_args.args[0][-2:], [str(self.root/'iniciar_darwin.py'), '--panel'])
+        self.assert_private_unchanged()
+
+    def test_manual_install_failure_shows_the_reason_before_reopening_old_panel(self):
+        self.stage()
+        with patch('actualizador.shutil.copyfileobj', side_effect=PermissionError(13, SECRET)), \
+                patch('actualizador._show_install_error') as error, patch('actualizador.subprocess.Popen') as reopen:
+            self.assertEqual(updater._install_and_open(self.root), 1)
+        self.assertEqual(updater.current_version(self.root), '1.3.10')
+        error.assert_called_once()
+        message = error.call_args.args[0]
+        self.assertIn('guardar el respaldo', message)
+        self.assertIn('13', message)
+        self.assertNotIn(SECRET, message)
+        self.assertEqual(updater.last_result(self.root)['message'], message)
+        reopen.assert_called_once()
+        self.assert_private_unchanged()
+
+    def test_busy_manual_install_reports_failure_without_opening_a_second_panel(self):
+        from update_lock import InstallationLease
+        self.stage()
+        with InstallationLease(self.root, 'bot'), \
+                patch('actualizador.time.monotonic', side_effect=[0, 16]), \
+                patch('actualizador._show_install_error') as error, patch('actualizador.subprocess.Popen') as reopen:
+            self.assertEqual(updater._install_and_open(self.root), 1)
+        error.assert_called_once()
+        self.assertIn('Cierra las otras ventanas', error.call_args.args[0])
+        reopen.assert_not_called()
+        self.assertEqual(updater.current_version(self.root), '1.3.10')
+
+    def test_manual_recovery_of_old_version_is_not_mistaken_for_update_success(self):
+        self.stage()
+        updater._best_result(self.root, 'rolled_back', 'Se restauró la versión anterior.')
+        with patch('actualizador.apply_pending', return_value=True), \
+                patch('actualizador._show_install_error') as error, patch('actualizador.subprocess.Popen'):
+            self.assertEqual(updater._install_and_open(self.root), 1)
+        error.assert_called_once_with('Se restauró la versión anterior.')
+        self.assertEqual(updater.current_version(self.root), '1.3.10')
+
+    def test_unexpected_manual_install_failure_does_not_open_potentially_mixed_files(self):
+        self.stage()
+        with patch('actualizador.apply_pending', side_effect=RuntimeError(SECRET)), \
+                patch('actualizador._show_install_error') as error, patch('actualizador.subprocess.Popen') as reopen:
+            self.assertEqual(updater._install_and_open(self.root), 1)
+        error.assert_called_once()
+        self.assertNotIn(SECRET, error.call_args.args[0])
+        reopen.assert_not_called()
+        self.assert_private_unchanged()
+
     def test_disabled_automatic_updates_preserve_pending_package_for_explicit_install(self):
         self.stage()
         updater.set_automatic(self.root, False)

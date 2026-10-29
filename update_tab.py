@@ -57,6 +57,15 @@ class UpdatesTab:
             result = {"message": "No se pudieron preparar las actualizaciones en esta carpeta. Puedes seguir usando Darwin."}
         self.installed = StringVar(value=f"Versión instalada: {version}")
         ttk.Label(frame, textvariable=self.installed).pack(anchor="w", pady=(12, 8))
+        self.installation_issue = result.get("status") in {"error", "busy", "rolled_back", "recovery_required", "incompatible"}
+        self.installation_error = StringVar(value=(
+            "Último intento de instalación: " + str(result.get("message", "No se pudo completar."))[:1000]
+            if self.installation_issue else ""
+        ))
+        # Checking/downloading again must not hide why the previous install
+        # failed and leave the user looking at the same old version silently.
+        ttk.Label(frame, textvariable=self.installation_error, foreground="#b03a2e",
+                  wraplength=700).pack(anchor="w", pady=(0, 8))
         self.automatic = BooleanVar(value=automatic)
         ttk.Checkbutton(
             frame, text="Buscar y descargar actualizaciones automáticamente",

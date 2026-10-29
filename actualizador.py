@@ -519,6 +519,7 @@ def _trim_backups(root: Path) -> None:
 def apply_pending(root: Path, automatic: bool = True) -> bool:
     from update_lock import InstallationBusy, InstallationLease
     root = Path(root).resolve()
+    phase = "comprobar los archivos de actualización"
     # Determine recovery obligations before optional cache handling. A linked
     # cache or an unreadable journal must not disguise an interrupted commit as
     # an ordinary unavailable update and let the launcher import mixed files.
@@ -580,16 +581,24 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
                 _regular(root / name)
             backup = _directory(_directory(cache / "backups") / uuid.uuid4().hex)
             records = []
+            phase = "guardar el respaldo de la versión anterior"
             for name in payload:
                 target = root / name
                 exists = target.exists()
                 if exists:
-                    shutil.copy2(target, backup / name)
-                    with (backup / name).open("rb") as stream:
-                        os.fsync(stream.fileno())
+                    # Windows _commit/FlushFileBuffers requires a writable
+                    # handle. Flushing a reopened "rb" backup aborts every
+                    # installation on Windows before its journal is created.
+                    saved = backup / name
+                    with target.open("rb") as source, saved.open("xb") as destination:
+                        shutil.copyfileobj(source, destination)
+                        destination.flush()
+                        os.fsync(destination.fileno())
+                    shutil.copystat(target, saved)
                 records.append({"name": name, "existed": exists,
                                 "sha256": hashlib.sha256(payload[name]).hexdigest()})
             with tempfile.TemporaryDirectory(prefix="staging-", dir=cache) as temporary:
+                phase = "preparar los archivos nuevos"
                 stage = Path(temporary)
                 for name, content in payload.items():
                     with (stage / name).open("xb") as stream:
@@ -599,6 +608,7 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
                 journal = {"schema": 1, "state": "applying", "backup": backup.name, "files": records}
                 _write_json(cache / "journal.json", journal)
                 try:
+                    phase = "sustituir los archivos del programa"
                     for name in sorted(payload, key=lambda value: (value == "VERSION.txt", value)):
                         _replace(stage / name, root / name)
                     journal["state"] = "committed"
@@ -629,12 +639,31 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
     except (UpdateError, OSError) as exc:
         if has_journal:
             raise UpdateRecoveryRequired("No se pudo completar la recuperación de una actualización. No se abrirá una copia incompleta.") from exc
-        _best_result(root, "error", str(exc) if isinstance(exc, UpdateError) else "No se pudo instalar la actualización; se conservó la versión anterior.")
+        if isinstance(exc, UpdateError):
+            message = str(exc)
+        else:
+            message = f"No se pudo instalar la actualización al {phase}; se conservó la versión anterior."
+            code = getattr(exc, "winerror", None) or exc.errno
+            if type(code) is int:
+                message += f" Código del sistema: {code}."
+            if isinstance(exc, PermissionError):
+                message += " Cierra otras ventanas de Darwin y comprueba que puedas escribir en su carpeta."
+        _best_result(root, "error", message)
         return False
+
+
+def _show_install_error(message: str) -> None:
+    try:
+        from tkinter import messagebox
+        messagebox.showerror("Darwin no se actualizó", message)
+    except Exception:
+        pass
 
 
 def _install_and_open(root: Path) -> int:
     deadline = time.monotonic() + 15
+    expected = pending_info(root)
+    failed = False
     try:
         while True:
             installed = apply_pending(root, automatic=False)
@@ -642,19 +671,32 @@ def _install_and_open(root: Path) -> int:
                 break
             time.sleep(.25)
     except UpdateRecoveryRequired as exc:
-        try:
-            from tkinter import messagebox
-            messagebox.showerror("Actualización de Darwin", str(exc))
-        except Exception:
-            pass
+        _show_install_error(str(exc))
         return 1
+    except Exception:
+        message = "La instalación se interrumpió. Vuelve a abrir INICIAR.bat para comprobar su recuperación; tus datos se conservan."
+        _best_result(root, "error", message)
+        _show_install_error(message)
+        return 1
+    result = last_result(root)
+    try:
+        complete = expected is not None and _version(current_version(root)) >= _version(expected["version"])
+    except UpdateError:
+        complete = False
+    if not complete:
+        failed = True
+        message = result.get("message") if result.get("status") not in {"installed", "current"} else None
+        message = message or "No había una actualización descargada para instalar. Busca una nueva versión en Actualizaciones."
+        _show_install_error(str(message))
+        if result.get("status") == "busy":
+            return 1  # Never open another panel while an existing owner is busy.
     python = Path(sys.executable)
     if os.name == "nt" and python.with_name("pythonw.exe").is_file():
         python = python.with_name("pythonw.exe")
     subprocess.Popen([str(python), str(root / "iniciar_darwin.py"), "--panel"], cwd=root,
                      stdin=subprocess.DEVNULL,
                      **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
