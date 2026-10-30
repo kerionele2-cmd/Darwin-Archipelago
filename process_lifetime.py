@@ -9,7 +9,7 @@ import signal
 class WindowsJob:
     """Windows closes the whole bot tree if its supervisor is terminated."""
 
-    def __init__(self):
+    def __init__(self, memory_limit_bytes: int = 0):
         from ctypes import wintypes
 
         class BasicLimits(ctypes.Structure):
@@ -57,6 +57,9 @@ class WindowsJob:
             raise ctypes.WinError(ctypes.get_last_error())
         limits = ExtendedLimits()
         limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if memory_limit_bytes > 0:
+            limits.BasicLimitInformation.LimitFlags |= 0x200  # JOB_OBJECT_LIMIT_JOB_MEMORY
+            limits.JobMemoryLimit = memory_limit_bytes
         if not api.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
             error = ctypes.WinError(ctypes.get_last_error())
             self.close()
@@ -75,8 +78,8 @@ class WindowsJob:
 class BotProcessTree:
     """The child waits for authorization until containment has been installed."""
 
-    def __init__(self):
-        self.job = WindowsJob() if os.name == "nt" else None
+    def __init__(self, memory_limit_bytes: int = 0):
+        self.job = (WindowsJob(memory_limit_bytes) if memory_limit_bytes else WindowsJob()) if os.name == "nt" else None
         self.process = None
 
     def attach(self, process) -> None:

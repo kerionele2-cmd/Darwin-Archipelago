@@ -85,6 +85,26 @@ class RunnerConfigurationTests(unittest.TestCase):
         self.write_env("DATA_DIR=unrelated\n")
         self.assertEqual(runner.stop_file, expected / "stop.request")
 
+    def test_stress_runner_uses_a_private_stop_directory_and_strips_discord_access(self):
+        self.write_env('DISCORD_TOKEN=private-token\nDISCORD_GUILD_ID=123\nARCHIPELAGO_LOBBY_CHANNEL_ID=456\n')
+        run = self.project/'data/stress-tests/test'
+        run.mkdir(parents=True)
+        runner = BotRunner(self.project, run, program='stress')
+        fake_proc = SimpleNamespace(stdout=iter(()), poll=lambda: None)
+        with patch.object(runner, 'check_ready'), patch('bot_runner.subprocess.Popen', return_value=fake_proc) as launch, \
+                patch('bot_runner.threading.Thread'):
+            runner.start()
+        env = launch.call_args.kwargs['env']
+        self.assertEqual(env['DATA_DIR'], str(run))
+        self.assertNotEqual(env['DISCORD_TOKEN'], 'private-token')
+        self.assertEqual(env['DISCORD_GUILD_ID'], '')
+        self.assertEqual(env['ARCHIPELAGO_LOBBY_CHANNEL_ID'], '')
+        self.assertEqual(env['ARCHIPELAGO_AUTO_HOST'], '0')
+        self.assertEqual(launch.call_args.args[0][-2:], ['--program', 'stress'])
+        self.assertEqual(runner.stop_file, run/'stop.request')
+        with self.assertRaises(ValueError):
+            BotRunner(self.project, program='stress')
+
 
 class RunnerStopTests(unittest.TestCase):
     def setUp(self):

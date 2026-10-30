@@ -40,7 +40,12 @@ def resolve_data_dir(project_dir: Path, values: dict[str, str]) -> Path:
 
 
 class BotRunner:
-    def __init__(self, project_dir: Path, data_dir: Path | None = None):
+    def __init__(self, project_dir: Path, data_dir: Path | None = None, *, program: str = "bot"):
+        if program not in {"bot", "stress"}:
+            raise ValueError("El programa de Darwin no es válido.")
+        if program == "stress" and data_dir is None:
+            raise ValueError("La prueba necesita su propia carpeta de trabajo.")
+        self.program = program
         self.project_dir = Path(project_dir).resolve()
         self._explicit_data_dir = (
             resolve_data_dir(self.project_dir, {"DATA_DIR": str(data_dir)})
@@ -66,13 +71,17 @@ class BotRunner:
     def check_ready(self) -> None:
         if not self.python_path().exists():
             raise RunnerError("No existe .venv. Ejecuta setup.bat primero.")
-        if not (self.project_dir / ".env").exists():
+        if self.program == "bot" and not (self.project_dir / ".env").exists():
             raise RunnerError("No existe .env. Copia .env.example a .env y configura DISCORD_TOKEN.")
         if not (self.project_dir / "bot.py").exists():
             raise RunnerError("No encuentro bot.py en esta carpeta.")
         for helper in ("bot_supervisor.py", "process_lifetime.py", "update_lock.py"):
             if not (self.project_dir / helper).is_file():
                 raise RunnerError(f"Falta {helper}. Reemplaza todos los archivos incluidos en la actualización.")
+        if self.program == "stress":
+            for helper in ("stress_runner.py", "resource_usage.py"):
+                if not (self.project_dir / helper).is_file():
+                    raise RunnerError(f"Falta {helper}. Instala la actualización completa.")
 
     # --- ciclo de vida ---
     def start(self) -> None:
@@ -86,12 +95,18 @@ class BotRunner:
         env = dict(self.environment, DATA_DIR=str(self.data_dir),
                    PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
                    DARWIN_MANAGED_INSTANCE_ID=self.instance_id)
+        command = [str(self.python_path()), "-u", "bot_supervisor.py"]
+        if self.program == "stress":
+            command += ["--program", "stress"]
+            env.update(DISCORD_TOKEN="offline-stress-test", DISCORD_GUILD_ID="",
+                       ARCHIPELAGO_LOBBY_CHANNEL_ID="", ARCHIPELAGO_AUTO_HOST="0",
+                       PYTHON_DOTENV_DISABLED="1")
         kwargs: dict = {}
         if os.name == "nt":
             # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         self.proc = subprocess.Popen(
-            [str(self.python_path()), "-u", "bot_supervisor.py"],
+            command,
             cwd=str(self.project_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

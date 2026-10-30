@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Botones de Sesiones en orden Eliminar sesión, Eliminar archivo y Volver a preparación. Acciones disponibles con fondos rojo, naranja y azul y texto blanco en negrita; acciones deshabilitadas en gris.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.4.3-7214373063e7.zip",
+  "notes": "Nueva pestaña Prueba de estrés: genera copias de una sesión por etapas de 25 a 250 slots (configurable hasta 1000), mide tiempo y RAM, permite detener y guarda informes. No crea salas ni conecta a Discord.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.0-56a643ac9d52.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "7214373063e7fd48327feaa291a84ffccecc9fe2c65ff5180549536eaf33c6c6",
-  "size": 163718,
-  "version": "1.4.3"
+  "sha256": "56a643ac9d524a94ef0b7dcc4f779110031576aaede04ca5356ad6277612e2a9",
+  "size": 176603,
+  "version": "1.5.0"
 }

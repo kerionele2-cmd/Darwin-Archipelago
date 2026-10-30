@@ -30,6 +30,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_FILES = 128
 UPDATABLE_FILES = (
+    "resource_usage.py", "stress_runner.py", "stress_tab.py",
     "ap_client.py", "archipelago_webhost.py", "bootstrap_archipelago.py",
     "bot.py", "bot_runner.py", "bot_supervisor.py", "process_lifetime.py", "config.py", "darwin_panel.py",
     "diagnosticar_salas.py", "event_utils.py", "generation.py", "hint_parser.py",

@@ -1,0 +1,38 @@
+PRUEBA DE ESTRÉS — DARWIN 1.5.0
+
+INSTALAR
+
+En 1.4.2 o posterior: Actualizaciones → Buscar ahora. Apaga el bot y pulsa
+Instalar y abrir el panel cuando termine la descarga.
+
+Para instalar el ZIP a mano: apaga el bot y cierra el panel. Copia el contenido
+de la carpeta Darwin del ZIP dentro de tu carpeta Darwin actual y acepta
+reemplazar. No crees una segunda carpeta Darwin dentro de la anterior.
+Se conservan .env, data, permisos, .venv y Archipelago. Abre INICIAR.bat.
+
+HACER LA PRUEBA EN TU PC
+
+1. Deja el bot apagado y abre la pestaña Prueba de estrés.
+2. Elige una sesión que tenga una mezcla representativa de tus YAML/APWorld.
+3. Las etapas iniciales son 25,50,100,150,200,250 slots. Puedes cambiarlas.
+4. El límite inicial es 85% de RAM total usada y 20 minutos por etapa.
+5. Pulsa Iniciar prueba. Detener prueba permite pararla cuando quieras.
+6. Al terminar, pulsa Abrir carpeta del informe. Puedes compartir report.csv
+   o report.json para revisar los resultados.
+
+La prueba crea copias y repite la mezcla de juegos elegida. Solo modifica los
+nombres de jugador y quantity en las copias; conserva las otras opciones.
+No modifica tus partidas, no conecta el bot a Discord ni crea salas.
+Cerrar o finalizar el panel también detiene la prueba y sus generaciones.
+
+La tabla indica tiempo, RAM máxima aproximada y RAM libre mínima por etapa.
+Se detiene al llegar al límite de RAM/tiempo, al pulsar Detener o al fallar una
+generación. Un error de YAML/APWorld no significa que tu PC se quedó sin RAM.
+En Windows se reserva también un presupuesto de memoria para los procesos.
+
+El informe queda en data/stress-tests/<ejecución>/ y muestra la mayor etapa
+completada. Llegar a 250 no significa que 250 sea el máximo absoluto. La RAM
+se muestrea y es aproximada. La prueba mide la generación local de esa mezcla,
+no los límites de Discord ni los de subida de archipelago.gg.
+
+El límite de 99 de las sesiones normales no cambia con esta prueba.
