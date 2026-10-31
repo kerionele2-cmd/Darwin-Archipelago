@@ -1,0 +1,34 @@
+CORRECCIÓN DE DIAGNÓSTICOS — DARWIN 1.5.1
+
+El registro de la etapa de 150 slots llegó al equilibrado de progresión y
+se cortó al imprimir la traza automática de los dos minutos. No registró
+una excepción de YAML/APWorld ni confirmó que se hubiera agotado la RAM.
+
+Esta versión sustituye el watchdog nativo de diagnóstico por un hilo de
+Python que lee las pilas sin inspeccionar variables ni cargar código.
+Corrige también el aviso de weights/meta cuando su confirmación quedó
+fuera del final del registro. Si un proceso vuelve a fallar, conserva su
+código de salida para poder investigar la causa.
+
+INSTALAR
+
+En Actualizaciones pulsa Buscar ahora. Apaga el bot y, cuando termine la
+descarga, pulsa Instalar y abrir el panel. Debe mostrar la versión 1.5.1.
+
+Para instalar el ZIP a mano: apaga el bot y cierra el panel. Copia el contenido
+de la carpeta Darwin del ZIP dentro de tu carpeta Darwin actual y acepta
+reemplazar. No crees una segunda carpeta Darwin dentro de la anterior.
+Abre INICIAR.bat. Se conservan data, .env, permisos, .venv y Archipelago.
+
+REPETIR LA PRUEBA
+
+1. Deja el bot apagado y abre Prueba de estrés.
+2. Selecciona la misma sesión de la prueba anterior.
+3. Escribe 150,200,250 en Slots por etapa para empezar directamente en 150.
+4. Conserva el 85% de RAM y los 20 minutos por etapa, y pulsa Iniciar prueba.
+5. Al terminar, abre la carpeta del informe y comparte report.json. Si falla,
+   comparte también el archivo de esa etapa, por ejemplo 150-generation.log.
+
+Los 100 slots ya completados son un resultado válido de tu mezcla anterior.
+El fallo de 150 no establece el máximo del PC. Esta corrección debe probarse
+de nuevo en tu Windows y con los mismos juegos para confirmar el resultado.

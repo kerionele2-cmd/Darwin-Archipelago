@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 from generation import GenerationEngine
 from native_generate_runner import run_with_diagnostics
@@ -138,15 +140,20 @@ asyncio.run(main())
             parent.stdin.close()
             parent.stdout.close()
 
-    def test_real_silent_child_produces_stack_without_cancelling_and_stops_dumps_on_exit(self):
+    def test_real_cpu_busy_child_produces_safe_stacks_and_stops_dumps_on_exit(self):
         import subprocess
         program = '''
 import sys,time
+from unittest.mock import patch
 from native_generate_runner import run_with_diagnostics
 def waiting_for_fixture():
-    time.sleep(.15)
+    deadline=time.monotonic()+.15
+    while time.monotonic()<deadline:
+        sum(range(1000))
     return 0
-result=run_with_diagnostics(waiting_for_fixture, interval=.03)
+with patch('faulthandler.dump_traceback_later',side_effect=AssertionError('Native watchdog must not be armed')) as native:
+    result=run_with_diagnostics(waiting_for_fixture, interval=.03)
+    assert not native.called
 print('DIAGNOSTIC_FINISHED', flush=True)
 time.sleep(.08)
 raise SystemExit(result)
@@ -159,24 +166,110 @@ raise SystemExit(result)
         before, after = result.stdout.split('DIAGNOSTIC_FINISHED', 1)
         self.assertIn('DARWIN_STAGE:runner_start', before)
         self.assertIn('waiting_for_fixture', before)
-        self.assertIn('Timeout', before)
-        self.assertNotIn('Timeout', after)
+        self.assertIn('DARWIN_DIAGNOSTIC:stack_snapshot', before)
+        self.assertNotIn('Timeout', result.stdout)
+        self.assertNotIn('DARWIN_DIAGNOSTIC', after)
 
-    def test_diagnostic_timer_is_cancelled_when_generation_raises(self):
-        with patch('faulthandler.dump_traceback_later') as arm, \
-                patch('faulthandler.cancel_dump_traceback_later') as cancel, \
-                patch('sys.stdout', new_callable=io.StringIO):
+    def test_diagnostic_thread_is_stopped_when_generation_raises(self):
+        def fail_after_snapshot():
+            time.sleep(.06)
+            raise ValueError('offline validation')
+        with patch('native_generate_runner._stack_snapshot', return_value='SAFE_SNAPSHOT') as snapshot, \
+                patch('sys.stdout', new_callable=io.StringIO), \
+                patch('sys.stderr', new_callable=io.StringIO):
             with self.assertRaisesRegex(ValueError, 'offline validation'):
-                run_with_diagnostics(Mock(side_effect=ValueError('offline validation')))
-        arm.assert_called_once()
-        cancel.assert_called_once()
+                run_with_diagnostics(fail_after_snapshot, interval=.01)
+            self.assertTrue(snapshot.called)
+            calls = snapshot.call_count
+            time.sleep(.04)
+            self.assertEqual(snapshot.call_count, calls)
+        self.assertFalse(any(worker.name == 'DarwinGenerationDiagnostics' for worker in threading.enumerate()))
 
     def test_optional_diagnostic_failure_does_not_change_generator_result(self):
-        with patch('faulthandler.dump_traceback_later', side_effect=OSError('no diagnostic stream')), \
-                patch('faulthandler.cancel_dump_traceback_later') as cancel, \
+        with patch('native_generate_runner.threading.Thread.start', side_effect=RuntimeError('no diagnostic thread')), \
                 patch('sys.stdout', new_callable=io.StringIO):
             self.assertEqual(run_with_diagnostics(lambda: 17), 17)
-        cancel.assert_not_called()
+
+    def test_sampling_failure_is_optional_and_does_not_expose_exception_values(self):
+        def complete_after_snapshot():
+            time.sleep(.06)
+            return 17
+        with patch('native_generate_runner.sys._current_frames', side_effect=RuntimeError('private-fixture-value')), \
+                patch('sys.stdout', new_callable=io.StringIO), \
+                patch('sys.stderr', new_callable=io.StringIO) as errors:
+            self.assertEqual(run_with_diagnostics(complete_after_snapshot, interval=.01), 17)
+        self.assertIn('diagnostic_stack=unavailable', errors.getvalue())
+        self.assertNotIn('private-fixture-value', errors.getvalue())
+
+    def test_snapshot_is_bounded_and_never_reads_locals_or_source(self):
+        from native_generate_runner import _stack_snapshot
+
+        class Frame:
+            f_code = SimpleNamespace(co_filename='custom.apworld/game.py', co_name='fill_fixture')
+            f_lineno = 42
+            @property
+            def f_locals(self):
+                raise AssertionError('Locals must not be inspected')
+            @property
+            def f_back(self):
+                return self  # a deeper-than-allowed stack
+
+        with patch('native_generate_runner.sys._current_frames', return_value={-1: Frame()}), \
+                patch('linecache.getline', side_effect=AssertionError('Source must not be read')):
+            snapshot = _stack_snapshot()
+        self.assertIn('fill_fixture', snapshot)
+        self.assertIn('máximo de 64', snapshot)
+        self.assertLess(len(snapshot), 32000)
+
+
+class FailureDiagnosisTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.engine = GenerationEngine(SimpleNamespace(), SimpleNamespace(
+            yaml_records=lambda key: [], apworld_records=lambda key: [],
+        ))
+
+    def test_long_log_keeps_startup_confirmation_outside_traceback_tail(self):
+        # Matches the supplied 150-slot report: startup succeeded, then a long
+        # game listing pushed the marker out of the last 16 KB. No input error.
+        log = ('DARWIN_INFO:external_weights_meta=disabled_sentinel\n' + 'Galaxy output\n' * 4000
+               + 'Balancing multiworld progression for 150 Players.\n'
+               + 'Timeout (0:02:00)!\nThread 0x00002f00 (most recent call first):\n  File ')
+        detail = self.engine._diagnose('stress-150', log)
+        self.assertNotIn('weights/meta', detail)
+        self.assertNotIn('antes de confirmar', detail)
+        self.assertIn('generation_error.log', detail)
+
+    def test_native_failure_retains_windows_exit_code_without_blame_on_inputs(self):
+        log = ('DARWIN_INFO:external_weights_meta=disabled_sentinel\n'
+               'Balancing multiworld progression for 150 Players.\n'
+               'DARWIN_PROCESS_EXIT: returncode=3221225477 hex=0xC0000005\n')
+        detail = self.engine._diagnose('stress-150', log)
+        self.assertIn('0xC0000005', detail)
+        self.assertIn('sin una excepción de Python registrada', detail)
+        self.assertNotIn('weights/meta', detail)
+
+    async def test_real_process_exit_code_is_saved_even_without_python_exception(self):
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, '-u', '-c',
+            'import os;print("Balancing multiworld progression for 150 Players.",flush=True);os._exit(7)',
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                self.engine.config = SimpleNamespace(generation_timeout_seconds=60, archipelago_dir=root)
+                with patch('generation.asyncio.create_subprocess_exec', AsyncMock(return_value=child)):
+                    code, log = await asyncio.wait_for(self.engine._run_attempt(
+                        key='stress-150', players=root, user_dir=root, out=root, override_stems=[],
+                        player_count=150, race=False, spoiler=False, seed=83171, progress=None,
+                    ), timeout=5)
+            self.assertEqual(code, 7)
+            self.assertIn('Balancing multiworld', log)
+            self.assertIn('DARWIN_PROCESS_EXIT: returncode=7 hex=0x00000007', log)
+        finally:
+            if child.returncode is None:
+                child.kill()
+            await child.wait()
 
 
 if __name__ == '__main__':

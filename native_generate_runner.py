@@ -9,6 +9,7 @@ import os
 import runpy
 import shutil
 import sys
+import threading
 import zlib
 from pathlib import Path
 
@@ -19,28 +20,82 @@ from runtime_common import (
 )
 
 
+def _stack_snapshot() -> str:
+    """Inspect live Python frames with the GIL, without reading locals/source."""
+    frames = sys._current_frames()
+    frame = None
+    try:
+        own_id = threading.get_ident()
+        main_id = threading.main_thread().ident
+        identifiers = sorted(frames, key=lambda ident: (ident != main_id, ident))
+        lines = ["DARWIN_DIAGNOSTIC:stack_snapshot (solo lectura; no cancela la generación)"]
+        size = len(lines[0])
+        for ident in [ident for ident in identifiers if ident != own_id][:16]:
+            lines.append(f"Thread {ident} (most recent call first):")
+            frame = frames[ident]
+            for _ in range(64):
+                if frame is None:
+                    break
+                code = frame.f_code
+                # ascii() escapes paths/function names, including control
+                # characters. Do not call linecache/importers or inspect locals.
+                line = (f"  File {ascii(code.co_filename[:1000])}, line {frame.f_lineno}, "
+                        f"in {ascii(code.co_name[:160])}")
+                size += len(line)
+                if size > 30000:
+                    lines.append("  [diagnóstico limitado a 30 KB]")
+                    return "\n".join(lines)
+                lines.append(line)
+                frame = frame.f_back
+            if frame is not None:
+                lines.append("  [máximo de 64 marcos por hilo]")
+        return "\n".join(lines)
+    finally:
+        # Do not retain the generator's frames/objects between samples.
+        frame = None
+        frames.clear()
+
+
+def _diagnostic_loop(stopped: threading.Event, interval: float) -> None:
+    while not stopped.wait(interval):
+        try:
+            snapshot = _stack_snapshot()
+        except Exception:
+            snapshot = "DARWIN_INFO:diagnostic_stack=unavailable"
+        if stopped.is_set():
+            return
+        try:
+            print(snapshot, file=sys.stderr, flush=True)
+        except Exception:
+            # A closed/broken diagnostic stream must not affect generation.
+            return
+
+
 def run_with_diagnostics(action=None, *, interval: float = 120.0) -> int:
-    """Read-only stack snapshots keep silent imports/CPU waits diagnosable."""
-    import faulthandler
+    """Optional Python-thread diagnostics never arm a native watchdog."""
 
     print("DARWIN_STAGE:runner_start", flush=True)
     print(f"DARWIN_INFO:python_optimize={sys.flags.optimize}", flush=True)
-    armed = False
+    stopped = threading.Event()
+    worker = threading.Thread(target=_diagnostic_loop, args=(stopped, interval),
+                              name="DarwinGenerationDiagnostics", daemon=True)
+    started = False
     try:
         try:
-            faulthandler.dump_traceback_later(interval, repeat=True, file=sys.stderr)
-            armed = True
+            worker.start()
+            started = True
             print(
-                "DARWIN_INFO:diagnostic_stack=enabled; una traza periódica muestra dónde espera el proceso. "
-                "El texto Timeout de esas trazas es diagnóstico: no cancela la generación.",
+                "DARWIN_INFO:diagnostic_stack=python_thread; una traza periódica muestra dónde espera "
+                "el proceso. No establece un límite de tiempo ni cancela la generación.",
                 flush=True,
             )
         except (RuntimeError, OSError, ValueError):
             print("DARWIN_INFO:diagnostic_stack=unavailable", flush=True)
         return (main if action is None else action)()
     finally:
-        if armed:
-            faulthandler.cancel_dump_traceback_later()
+        stopped.set()
+        if started:
+            worker.join(timeout=1)
 
 
 def _crc32_file(path: Path) -> str:

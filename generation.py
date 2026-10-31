@@ -407,7 +407,12 @@ class GenerationEngine:
         if self._active_processes.get(key) is process:
             self._active_processes.pop(key, None)
         self._check_cancelled(key)
-        return rc, self._join_log(head_buf, tail_buf, dropped)
+        log_text = self._join_log(head_buf, tail_buf, dropped)
+        if rc != 0:
+            # Native failures may produce no Python traceback at all. Preserve
+            # the OS exit code, especially Windows NTSTATUS access violations.
+            log_text += f"\nDARWIN_PROCESS_EXIT: returncode={rc} hex=0x{rc & 0xFFFFFFFF:08X}\n"
+        return rc, log_text
 
     @staticmethod
     def _log_console_chunk(key: str, chunk: bytes) -> None:
@@ -584,10 +589,20 @@ class GenerationEngine:
                     return f"El FillError afecta al slot **{slot}**{game_txt}, cargado desde **{rec.filename}**. Revisa ese YAML/APWorld; Darwin no cambia su lógica."
         if "Fill.FillError" in compact:
             return "Archipelago produjo un **FillError**. Darwin no altera items, reglas ni fillers; revisa los YAML/APWorlds indicados en `generation_error.log`."
-        if "external_weights_meta=disabled_sentinel" not in compact:
+        exit_code = re.search(r"DARWIN_PROCESS_EXIT: returncode=(-?\d+) hex=(0x[0-9A-F]{8})", compact)
+        if exit_code and not fatal_region:
             return (
-                "Archipelago rechazó la generación antes de confirmar el aislamiento de weights/meta. "
-                "Reinicia Darwin con esta versión y vuelve a generar; revisa `generation_error.log` si persiste."
+                f"El proceso de Archipelago terminó sin una excepción de Python registrada "
+                f"(código {exit_code.group(1)} / {exit_code.group(2)}). "
+                "Revisa `generation_error.log` para identificar la última fase; "
+                "el registro no señala un YAML/APWorld concreto."
+            )
+        # The startup marker can precede megabytes of world/progress output.
+        # Its absence from the traceback tail does not mean isolation failed.
+        if "external_weights_meta=disabled_sentinel" not in log_text:
+            return (
+                "El generador terminó antes de confirmar su preparación. "
+                "Revisa `generation_error.log` para identificar el error de arranque."
             )
         return "Archipelago rechazó la generación. Revisa `generation_error.log`; Darwin conserva los YAML/APWorlds sin modificar su lógica."
 
