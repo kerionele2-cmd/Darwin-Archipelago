@@ -1,0 +1,28 @@
+name: Windows desktop identity
+
+on:
+  push:
+    paths:
+      - windows_host.py
+      - app_icon.py
+      - tests/test_windows_host.py
+      - .github/workflows/windows-host.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Check real executable identity, virtual environment and icons
+        run: python -m unittest tests.test_windows_host -v
