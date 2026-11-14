@@ -204,6 +204,9 @@ def run_managed_child(root: Path = ROOT, *, program: str = "bot") -> int:
     # launch. Generators cannot escape the job during this initial handshake.
     if sys.stdin.buffer.readline() != START_MESSAGE:
         return 1
+    if os.name == 'nt':
+        from windows_host import normalize_base_executable
+        normalize_base_executable()
     supervisor_ended = threading.Event()
 
     def orphan_guard():

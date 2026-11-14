@@ -8,6 +8,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from windows_host import normalize_base_executable
+
+normalize_base_executable()
+
 
 REQUIRED_ARCHIPELAGO_RUNTIME_FILES = (
     "Generate.py",

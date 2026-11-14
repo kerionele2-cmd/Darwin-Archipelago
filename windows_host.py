@@ -226,6 +226,8 @@ def prepare_windows_hosts(project: Path) -> dict[str, Path]:
 def desktop_python(project: Path, role: str) -> Path | None:
     if role not in ROLES:
         raise ValueError('Unknown desktop role')
+    if os.environ.get('DARWIN_PLAIN_HOST') == '1':
+        return None
     try:
         return prepare_windows_hosts(project).get(role)
     except (OSError, ValueError):

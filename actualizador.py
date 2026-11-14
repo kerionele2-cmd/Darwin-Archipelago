@@ -30,6 +30,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_FILES = 128
 UPDATABLE_FILES = (
+    "windows_host.py",
     "app_icon.py",
     "resource_usage.py", "stress_runner.py", "stress_tab.py",
     "ap_client.py", "archipelago_webhost.py", "bootstrap_archipelago.py",

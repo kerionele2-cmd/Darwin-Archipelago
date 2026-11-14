@@ -401,16 +401,46 @@ def _apply_startup_update(original_args: list[str]) -> None:
         os.execv(sys.executable, [sys.executable, str(ROOT / 'iniciar_darwin.py'), *original_args])
 
 
+def _launch_panel(python: Path, *, native: bool = False) -> None:
+    options = {'cwd': ROOT}
+    if os.name == 'nt':
+        options['creationflags'] = subprocess.CREATE_NO_WINDOW
+    if native:
+        from windows_host import host_environment
+        options['env'] = host_environment(os.environ)
+    command = [str(python), str(ROOT / 'iniciar_darwin.py'), '--panel']
+    try:
+        subprocess.Popen(command, **options)
+    except OSError:
+        if not native:
+            raise
+        fallback = python_del_entorno(ROOT)
+        if fallback.with_name('pythonw.exe').is_file():
+            fallback = fallback.with_name('pythonw.exe')
+        command = [str(fallback), *command[1:]]
+        options['env'] = dict(options['env'], DARWIN_PLAIN_HOST='1')
+        subprocess.Popen(command, **options)
+
+
 def _run_panel() -> int:
     from update_lock import InstallationLease
+    relaunch = None
     with InstallationLease(ROOT, 'panel'):
         preparar_entorno(ROOT)
-        if not configurar(ROOT):
-            return 0
-        import gc
-        gc.collect()  # Release setup Tk objects on their owning thread.
-        from darwin_panel import App
-        App().run()
+        from windows_host import desktop_python
+        target = desktop_python(ROOT, 'panel')
+        if target is not None and target.resolve() != Path(sys.executable).resolve():
+            relaunch = target
+        else:
+            if not configurar(ROOT):
+                return 0
+            import gc
+            gc.collect()  # Release setup Tk objects on their owning thread.
+            from darwin_panel import App
+            App().run()
+    # The replacement must acquire its own lease after this one is released.
+    if relaunch is not None:
+        _launch_panel(relaunch, native=True)
     return 0
 
 
@@ -443,9 +473,13 @@ def main(argv=None) -> int:
         return _run_panel()
     preparar_entorno(ROOT)
     python = python_del_entorno(ROOT)
-    if os.name == 'nt' and python.with_name('pythonw.exe').exists():
+    from windows_host import desktop_python
+    native = desktop_python(ROOT, 'panel')
+    if native is not None:
+        python = native
+    elif os.name == 'nt' and python.with_name('pythonw.exe').exists():
         python = python.with_name('pythonw.exe')
-    subprocess.Popen([str(python), str(ROOT / 'iniciar_darwin.py'), '--panel'], cwd=ROOT)
+    _launch_panel(python, native=native is not None)
     return 0
 
 

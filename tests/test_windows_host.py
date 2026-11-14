@@ -6,12 +6,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import venv
+from unittest.mock import patch
 
 import windows_host as host
 
@@ -50,7 +53,7 @@ class NativeWindowsHostTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='Darwin prueba ñ ')
         self.addCleanup(directory.cleanup)
-        self.project = Path(directory.name)
+        self.project = Path(directory.name).resolve()
         (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.5\n')
         venv.EnvBuilder(with_pip=False).create(self.project / '.venv')
         self.original = {path: host._sha(path) for path in (
@@ -127,6 +130,27 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
                                              ctypes.byref(value), ctypes.byref(length)))
             self.assertEqual(ctypes.wstring_at(value), host.ROLES[role][1])
 
+    def test_windows_can_extract_the_darwin_icons_from_both_executables(self):
+        from ctypes import wintypes
+        shell = ctypes.WinDLL('shell32')
+        shell.ExtractIconExW.argtypes = [wintypes.LPCWSTR, ctypes.c_int,
+                                       ctypes.POINTER(wintypes.HICON), ctypes.POINTER(wintypes.HICON), wintypes.UINT]
+        shell.ExtractIconExW.restype = wintypes.UINT
+        user = ctypes.WinDLL('user32')
+        user.DestroyIcon.argtypes = [wintypes.HICON]
+        user.DestroyIcon.restype = wintypes.BOOL
+        for path in self.hosts.values():
+            large, small = wintypes.HICON(), wintypes.HICON()
+            self.assertEqual(shell.ExtractIconExW(str(path), 0, ctypes.byref(large), ctypes.byref(small), 1), 1)
+            try:
+                self.assertTrue(large.value)
+                self.assertTrue(small.value)
+            finally:
+                if large.value:
+                    user.DestroyIcon(large)
+                if small.value:
+                    user.DestroyIcon(small)
+
     def test_prepared_hosts_are_reused_and_original_python_files_are_untouched(self):
         before = {path: (path.stat().st_mtime_ns, host._sha(path)) for path in self.hosts.values()}
         self.assertEqual(host.prepare_windows_hosts(self.project), self.hosts)
@@ -137,3 +161,58 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
         self.hosts['bot'].write_bytes(b'corrupt private fixture')
         self.assertIsNone(host.desktop_python(self.project, 'bot'))
         self.assertEqual(self.original, {path: host._sha(path) for path in self.original})
+
+    def test_new_version_keeps_a_running_host_unchanged(self):
+        before = host._sha(self.hosts['bot'])
+        child = subprocess.Popen([str(self.hosts['bot']), '-c', 'import time;time.sleep(20)'],
+            env=host.host_environment(os.environ), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.6\n')
+            updated = host.prepare_windows_hosts(self.project)
+            self.assertNotEqual(updated['bot'].parent, self.hosts['bot'].parent)
+            self.assertEqual(host._sha(self.hosts['bot']), before)
+            self.assertIsNone(child.poll())
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+
+    def test_actual_supervisor_uses_darwin_identity_and_preserves_shutdown(self):
+        from bot_runner import BotRunner
+        for name in ('bot_supervisor.py', 'process_lifetime.py', 'update_lock.py', 'windows_host.py', 'app_icon.py'):
+            shutil.copyfile(ROOT / name, self.project / name)
+        (self.project / '.env').write_text('DISCORD_TOKEN=offline-native-test\n')
+        (self.project / 'status_panel.py').write_text('def release_panel(**kwargs):\n    return "offline fixture stopped"\n')
+        (self.project / 'bot.py').write_text('''import ctypes,json,os,sys,time
+from pathlib import Path
+directory=Path(os.environ['DATA_DIR'])
+directory.mkdir(parents=True,exist_ok=True)
+buffer=ctypes.create_unicode_buffer(32768)
+api=ctypes.WinDLL('kernel32')
+api.GetModuleFileNameW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_uint]
+api.GetModuleFileNameW.restype=ctypes.c_uint
+assert api.GetModuleFileNameW(None,buffer,len(buffer))
+(directory/'native-worker.json').write_text(json.dumps({'pid':os.getpid(),'image':buffer.value,'executable':sys.executable}),encoding='utf-8')
+print('Darwin listo (offline native process check)',flush=True)
+while not (directory/'stop.request').exists():time.sleep(.02)
+''', encoding='utf-8')
+        data = self.project / 'data'
+        values = {'DISCORD_TOKEN': 'offline-native-test', 'DATA_DIR': str(data),
+                  'ARCHIPELAGO_LOBBY_CHANNEL_ID': '', 'PYTHON_DOTENV_DISABLED': '1'}
+        with patch.dict(os.environ, values):
+            runner = BotRunner(self.project)
+            try:
+                runner.start()
+                deadline, output = time.monotonic() + 12, []
+                while time.monotonic() < deadline and runner.state != 'on':
+                    output.extend(runner.tick())
+                    time.sleep(.03)
+                self.assertEqual(runner.state, 'on', '\n'.join(output))
+                record = json.loads((data / 'native-worker.json').read_text(encoding='utf-8'))
+                self.assertEqual(Path(record['image']), self.hosts['bot'])
+                self.assertEqual(Path(record['executable']), self.hosts['bot'])
+                self.assertEqual(Path(runner.proc.args[0]), self.hosts['bot'])
+                self.assertTrue(runner.stop(grace_seconds=5))
+                self.assertEqual(runner.exit_code, 0, '\n'.join(runner.tick()))
+            finally:
+                runner.stop(grace_seconds=1)

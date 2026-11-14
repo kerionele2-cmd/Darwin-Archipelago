@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 from dotenv.main import DotEnv
+from windows_host import desktop_python, host_environment
 
 CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
 READY_MARKER = "Darwin listo"
@@ -65,6 +66,9 @@ class BotRunner:
 
     # --- rutas ---
     def python_path(self) -> Path:
+        return desktop_python(self.project_dir, 'bot') or self._plain_python_path()
+
+    def _plain_python_path(self) -> Path:
         sub = Path("Scripts") / "python.exe" if os.name == "nt" else Path("bin") / "python"
         return self.project_dir / ".venv" / sub
 
@@ -96,6 +100,11 @@ class BotRunner:
                    PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
                    DARWIN_MANAGED_INSTANCE_ID=self.instance_id)
         command = [str(self.python_path()), "-u", "bot_supervisor.py"]
+        native = Path(command[0]).name == 'DarwinBot.exe'
+        if native:
+            env = host_environment(env)
+        if os.name == 'nt':
+            self._queue_line(f'Proceso del bot en Windows: {Path(command[0]).name}')
         if self.program == "stress":
             command += ["--program", "stress"]
             env.update(DISCORD_TOKEN="offline-stress-test", DISCORD_GUILD_ID="",
@@ -105,8 +114,7 @@ class BotRunner:
         if os.name == "nt":
             # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        self.proc = subprocess.Popen(
-            command,
+        options = dict(
             cwd=str(self.project_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -119,6 +127,16 @@ class BotRunner:
             errors="replace",
             **kwargs,
         )
+        try:
+            self.proc = subprocess.Popen(command, **options)
+        except OSError:
+            if not native:
+                raise
+            # Keep Darwin usable if Windows blocks a locally prepared host.
+            command = [str(self._plain_python_path()), *command[1:]]
+            options['env'] = dict(env, DARWIN_PLAIN_HOST='1')
+            self.proc = subprocess.Popen(command, **options)
+            self._queue_line('Windows no pudo abrir DarwinBot.exe; se usa el intérprete habitual. El proceso aparecerá como Python.')
         self.exit_code = None
         self.state = "starting"
         self._ready_seen.clear()
