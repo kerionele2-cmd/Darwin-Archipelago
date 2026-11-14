@@ -1,0 +1,35 @@
+NOMBRE E ICONO EN EL ADMINISTRADOR DE TAREAS — DARWIN 1.5.5
+
+La versión anterior cambiaba el icono de la ventana. Esta mejora cambia
+también la identidad de los ejecutables que ve el Administrador de tareas:
+
+- Darwin Panel / DarwinPanel.exe: la ventana de control.
+- Darwin Bot / DarwinBot.exe: el supervisor y las tareas del bot.
+
+INSTALAR DESDE EL PANEL
+
+Abre Actualizaciones → Buscar ahora. Apaga el bot y, cuando termine la
+descarga, pulsa Instalar y abrir el panel. Comprueba la versión 1.5.5.
+
+INSTALAR EL ZIP A MANO
+
+1. Apaga el bot y cierra los paneles abiertos de Darwin.
+2. Extrae este ZIP.
+3. Copia el contenido de su carpeta Darwin dentro de tu carpeta Darwin actual.
+4. Acepta reemplazar los archivos. No crees otra carpeta Darwin dentro de ella.
+5. Abre INICIAR.bat y espera a que aparezca el panel.
+6. En el Administrador de tareas comprueba Darwin Panel. Al pulsar ENCENDER,
+   verás también Darwin Bot con el icono de Darwin.
+
+El primer arranque prepara sus ejecutables privados usando tu instalación
+de Python. Durante esa preparación puede aparecer Python brevemente.
+Las copias quedan dentro del entorno .venv de Darwin; los ejecutables de
+Python originales y su configuración se conservan. No se descarga otro
+Python ni se vuelven a instalar las dependencias.
+
+Si aparece un número entre paréntesis, agrupa los procesos del supervisor
+y sus tareas. La prueba de estrés utiliza el mismo motor sin conectar a
+Discord. Cerrar el panel o apagar el bot sigue cerrando sus procesos.
+
+Se conservan data, las partidas y salas guardadas, .env, permisos, .venv y
+Archipelago. Incluye las mejoras anteriores de conexión, arranque y horas.

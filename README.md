@@ -87,6 +87,10 @@ La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No 
 
 Desde 1.5.4 el panel y la configuración utilizan un icono de Darwin, preparado en varios tamaños con transparencia. Windows identifica el panel como Darwin para mostrarlo con su propio icono en la barra de tareas. Cierra y vuelve a abrir el panel después de instalar esta actualización para aplicar el cambio.
 
+Desde 1.5.5 también se aplica al **Administrador de tareas de Windows**: la ventana permanece como **Darwin Panel** (`DarwinPanel.exe`) y el motor del bot como **Darwin Bot** (`DarwinBot.exe`). Se preparan copias privadas dentro de `.venv/.darwin-host-…/`, con el nombre, la descripción y el icono del programa. Los ejecutables originales de Python, sus DLL y `pyvenv.cfg` se conservan. Se utiliza el mismo entorno y sus dependencias. El arranque inicial puede mostrar Python brevemente durante la preparación; las ventanas y tareas que siguen abiertas utilizan la identidad de Darwin. El número entre paréntesis agrupa procesos del supervisor y sus tareas. La prueba de estrés utiliza también el motor Darwin Bot, sin conectar a Discord.
+
+Estas copias se comprueban antes de usarse y se reconstruyen cuando cambia Python, la versión del programa o su icono. Una versión nueva utiliza su propia carpeta para no reemplazar un ejecutable que todavía esté en uso. Si Windows no permite preparar o abrir esas copias, el programa puede continuar con el intérprete habitual. Cerrar el panel y el apagado supervisado siguen cerrando el bot y sus procesos.
+
 Para añadir las actualizaciones automáticas a una copia anterior, descarga [la actualización de Darwin](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/actualizaciones_automaticas.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
 
 ### Encendido del bot
