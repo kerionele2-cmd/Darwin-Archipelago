@@ -15,7 +15,7 @@ class NativeHostLaunchTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='darwin-native-launch-')
         self.addCleanup(directory.cleanup)
-        self.project = Path(directory.name)
+        self.project = Path(directory.name).resolve()
 
     def test_failed_native_bot_launch_uses_the_original_environment_and_reports_it(self):
         (self.project / '.env').write_text('DATA_DIR=./data\n')

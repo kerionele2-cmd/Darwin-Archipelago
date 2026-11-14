@@ -141,7 +141,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
         user.DestroyIcon.restype = wintypes.BOOL
         for path in self.hosts.values():
             large, small = wintypes.HICON(), wintypes.HICON()
-            self.assertEqual(shell.ExtractIconExW(str(path), 0, ctypes.byref(large), ctypes.byref(small), 1), 1)
+            self.assertEqual(shell.ExtractIconExW(str(path), 0, ctypes.byref(large), ctypes.byref(small), 1), 2)
             try:
                 self.assertTrue(large.value)
                 self.assertTrue(small.value)
@@ -201,8 +201,10 @@ while not (directory/'stop.request').exists():time.sleep(.02)
                   'ARCHIPELAGO_LOBBY_CHANNEL_ID': '', 'PYTHON_DOTENV_DISABLED': '1'}
         with patch.dict(os.environ, values):
             runner = BotRunner(self.project)
+            process = None
             try:
                 runner.start()
+                process = runner.proc
                 deadline, output = time.monotonic() + 12, []
                 while time.monotonic() < deadline and runner.state != 'on':
                     output.extend(runner.tick())
@@ -216,3 +218,5 @@ while not (directory/'stop.request').exists():time.sleep(.02)
                 self.assertEqual(runner.exit_code, 0, '\n'.join(runner.tick()))
             finally:
                 runner.stop(grace_seconds=1)
+                if process is not None and process.stdout is not None:
+                    process.stdout.close()
