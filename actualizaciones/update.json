@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Corrige los diagnósticos de generaciones largas: sustituye el watchdog nativo por un hilo de Python, evita el falso aviso de weights/meta en registros extensos y guarda el código de salida si el generador termina abruptamente. Permite repetir la prueba desde 150 slots sin cambiar los juegos ni sus opciones.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.1-049637c507ce.zip",
+  "notes": "Arranque más rápido al pulsar ENCENDER: reutiliza el índice local de juegos mientras sus archivos no cambien y evita registrar otra vez comandos de Discord que ya están actualizados. El formulario acepta horas en 24 h o AM/PM: 14:00, 2:00pm y 2:00 PM son equivalentes; 12am es medianoche y 12pm es mediodía. Conserva las partidas y la protección contra dos copias.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.2-f2a98314e68a.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "049637c507cede68b76d132c4542b5161e25b1211a05ce139b2c4d02567e0f28",
-  "size": 177640,
-  "version": "1.5.1"
+  "sha256": "f2a98314e68a3657e7c654feeef5ac7d6654bd3d3cd418b9ae4eba7672690520",
+  "size": 179884,
+  "version": "1.5.2"
 }

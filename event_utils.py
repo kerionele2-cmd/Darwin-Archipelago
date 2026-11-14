@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import calendar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,6 +37,27 @@ def format_duration(minutes: int) -> str:
 
 
 _UTC_OFFSET_RE = re.compile(r"^UTC(?:(?P<sign>[+-])(?P<hours>\d{1,2})(?::(?P<minutes>\d{2}))?)?$", re.IGNORECASE)
+_CLOCK_RE = re.compile(
+    r"\s*(?P<hour>[0-9]{1,2})(?:[:.](?P<minute>[0-9]{1,2}))?\s*"
+    r"(?:(?P<period>[ap])\.?\s*m\.?)?\s*", re.IGNORECASE,
+)
+
+
+def parse_clock_time(value: str) -> time:
+    """Accept 24-hour and AM/PM clocks independently of the Windows locale."""
+    match = _CLOCK_RE.fullmatch(value or "")
+    if match:
+        hour, minute = int(match['hour']), int(match['minute'] or 0)
+        period = match['period']
+        if period and 1 <= hour <= 12:
+            hour = hour % 12 + (12 if period.lower() == 'p' else 0)
+        elif period or match['minute'] is None:
+            raise ValueError('Usa la hora como `14:00` o `2:00pm` (también `2:00 PM`).')
+        try:
+            return time(hour, minute)
+        except ValueError:
+            pass
+    raise ValueError('Usa la hora como `14:00` o `2:00pm` (también `2:00 PM`).')
 
 
 def parse_utc_offset(value: str) -> tuple[timezone, str]:
@@ -89,17 +110,20 @@ def parse_local_start(value: str, timezone_name: str) -> tuple[int, str]:
             raise ValueError("Zona horaria no reconocida. Selecciona una zona UTC desde el menú.") from exc
 
     raw = (value or "").strip()
-    parsed: datetime | None = None
-    for fmt in ("%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M", "%Y/%m/%d %H:%M"):
+    parts = raw.split(maxsplit=1)
+    if len(parts) != 2:
+        raise ValueError("Usa la fecha/hora como `2026-10-07 14:00` o `07/10/2026 2:00pm`.")
+    parsed_date = None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
         try:
-            parsed = datetime.strptime(raw, fmt)
+            parsed_date = datetime.strptime(parts[0], fmt).date()
             break
         except ValueError:
             pass
-    if parsed is None:
-        raise ValueError("Usa la fecha/hora como `2026-10-07 16:30` o `07/10/2026 16:30`.")
+    if parsed_date is None:
+        raise ValueError("Usa la fecha/hora como `2026-10-07 14:00` o `07/10/2026 2:00pm`.")
 
-    localized = parsed.replace(tzinfo=zone)
+    localized = datetime.combine(parsed_date, parse_clock_time(parts[1]), tzinfo=zone)
     return int(localized.timestamp()), canonical_zone
 
 
@@ -152,16 +176,7 @@ def parse_preset_start(
     now: datetime | None = None,
 ) -> tuple[int, str]:
     """Build a unix start timestamp from a quick-day preset plus a local clock time."""
-    raw_time = (time_value or '').strip()
-    parsed_time = None
-    for fmt in ('%H:%M', '%H.%M'):
-        try:
-            parsed_time = datetime.strptime(raw_time, fmt).time()
-            break
-        except ValueError:
-            pass
-    if parsed_time is None:
-        raise ValueError('Usa la hora como `19:00`.')
+    parsed_time = parse_clock_time(time_value)
 
     if preset == 'custom':
         raw_date = (custom_date or '').strip()

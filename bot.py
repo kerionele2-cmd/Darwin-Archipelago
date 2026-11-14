@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import hashlib
 import json
 import logging
 import os
 import re
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
 from typing import Any
+
+_BOOT_STARTED = time.perf_counter()
 
 # Legacy launchers can run this file directly instead of using the panel's
 # supervisor. Protect that process before importing any updatable bot modules;
@@ -240,7 +244,11 @@ def room_settings_text(settings: dict[str, Any]) -> str:
     )
 
 
-_BUILTIN_GAME_NAMES = set(builtin_game_index(config.archipelago_dir).keys())
+_index_started = time.perf_counter()
+_BUILTIN_GAME_NAMES = set(builtin_game_index(
+    config.archipelago_dir, cache_path=config.data_dir / "builtin_games.json",
+).keys())
+log.info("Catálogo de juegos locales preparado en %.2f s.", time.perf_counter() - _index_started)
 
 
 def session_input_status(key: str):
@@ -1301,7 +1309,7 @@ class CreateEventModal(discord.ui.Modal):
         super().__init__(title="Crear Archipelago", timeout=300)
         self.channel_id, self.user_id, self.utc_offset, self.preset = channel_id, user_id, utc_offset, preset
         self.event_name = discord.ui.TextInput(label="Nombre del Archipelago", placeholder="Archipelago de chill", max_length=80)
-        self.start_time = discord.ui.TextInput(label="Hora local", placeholder="19:00", max_length=8)
+        self.start_time = discord.ui.TextInput(label="Hora local (24 h o AM/PM)", placeholder="14:00 o 2:00pm", max_length=20)
         self.custom_date = discord.ui.TextInput(label="Fecha", placeholder="2026-10-10", max_length=16) if preset == "custom" else None
         self.duration = discord.ui.TextInput(label="Duración estimada", placeholder="5h o 4h30m", max_length=20)
         self.capacity = discord.ui.TextInput(label="Cupos (opcional)", placeholder="8", max_length=3, required=False)
@@ -3737,11 +3745,64 @@ async def on_ready():
         _ready_once=True
         if not await claim_status_panel():
             await bot.close(); return
-        log.info("Darwin listo (panel de estado %s).","activo" if status_panel.armed else "desactivado")
+        log.info("Darwin listo (panel de estado %s). Arranque: %.1f s.",
+                 "activo" if status_panel.armed else "desactivado", time.perf_counter() - _BOOT_STARTED)
         asyncio.create_task(session_maintenance(), name="session-maintenance")
         asyncio.create_task(panel_action_watcher(), name="panel-actions")
         asyncio.create_task(ensure_lobby_panel() if config.lobby_create_panel else remove_lobby_panel())
         asyncio.create_task(status_heartbeat())
+
+
+async def sync_registered_commands(guild: discord.Object | None) -> None:
+    """Reuse successful registrations only for this app, scope and command schema."""
+    commands = bot.tree.get_commands(guild=guild)
+    payload = [command.to_dict(bot.tree) for command in commands]
+    fingerprint = hashlib.sha256(json.dumps(
+        {'discord_version': discord.__version__, 'commands': payload},
+        sort_keys=True, ensure_ascii=False, separators=(',', ':'),
+    ).encode('utf-8')).hexdigest()
+    expected = {'schema': 1, 'application_id': bot.application_id,
+                'guild_id': guild.id if guild else None, 'fingerprint': fingerprint}
+    path = config.data_dir / 'discord_commands.json'
+    now = time.time()
+    # Translated payloads are dynamic. The current bot has no translator;
+    # retain Discord's full sync behavior if one is configured in the future.
+    cacheable = bot.application_id is not None and bot.tree.translator is None
+    if cacheable:
+        try:
+            if not path.is_symlink() and not path.is_junction() and path.stat().st_size <= 16384:
+                cached = json.loads(path.read_text(encoding='utf-8'))
+                if isinstance(cached, dict) and all(cached.get(key) == value for key, value in expected.items()):
+                    age = now - float(cached.get('synced_at', 0))
+                    if 0 <= age < 7 * 24 * 60 * 60:
+                        log.info("Comandos de Discord ya registrados (%s); se reutiliza el registro guardado.", len(commands))
+                        return
+        except (OSError, ValueError, TypeError, UnicodeError):
+            pass  # missing/stale/corrupt cache always performs a real sync
+    started = time.perf_counter()
+    synced = await bot.tree.sync(guild=guild)
+    log.info("Synced %s commands to %s in %.2f s.", len(synced),
+             f"test guild {guild.id}" if guild else "global scope", time.perf_counter() - started)
+    if not cacheable:
+        return
+    temporary = None
+    try:
+        if path.is_symlink() or path.is_junction():
+            return
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.discord-commands-', delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(dict(expected, synced_at=now), stream)
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    except OSError:
+        log.warning("No pude guardar el registro local de comandos; se comprobará en el próximo arranque.")
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 async def setup_hook():
@@ -3753,10 +3814,9 @@ async def setup_hook():
     if config.test_guild_id:
         guild=discord.Object(id=config.test_guild_id)
         bot.tree.copy_global_to(guild=guild)
-        synced=await bot.tree.sync(guild=guild)
-        log.info("Synced %s commands to test guild %s",len(synced),config.test_guild_id)
     else:
-        synced=await bot.tree.sync();log.info("Synced %s global commands",len(synced))
+        guild=None
+    await sync_registered_commands(guild)
 
 
 bot.setup_hook = setup_hook

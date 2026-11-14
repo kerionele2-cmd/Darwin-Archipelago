@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -48,6 +50,10 @@ def _class_game_names(path: Path) -> set[str]:
     games: set[str] = set()
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
+        # Large location/item tables often contain no class declarations.
+        # Without the literal class keyword they cannot contain a ClassDef.
+        if "class" not in source:
+            return games
         tree = ast.parse(source, filename=str(path))
     except Exception:
         return games
@@ -68,7 +74,69 @@ def _class_game_names(path: Path) -> set[str]:
     return games
 
 
-def builtin_game_index(archipelago_dir: Path) -> dict[str, str]:
+def _builtin_index_fingerprint(worlds_dir: Path) -> str | None:
+    """Track the same source files as discovery; do not import any world."""
+    digest = hashlib.sha256(str(worlds_dir.resolve()).encode('utf-8', errors='surrogatepass'))
+    try:
+        for entry in sorted(worlds_dir.iterdir()):
+            if not entry.is_dir() or entry.name.startswith(("_", ".")):
+                continue
+            digest.update(entry.name.encode('utf-8', errors='surrogatepass') + b'\0')
+            candidates = [entry / 'archipelago.json', *sorted(entry.glob('*.py'))]
+            for candidate in candidates:
+                try:
+                    info = candidate.stat()
+                except FileNotFoundError:
+                    continue
+                digest.update(json.dumps((candidate.relative_to(worlds_dir).as_posix(),
+                                          info.st_size, info.st_mtime_ns, info.st_ctime_ns)).encode())
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _read_builtin_index_cache(path: Path, fingerprint: str) -> dict[str, str] | None:
+    try:
+        if path.is_symlink() or path.is_junction() or path.stat().st_size > 65536:
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or data.get('schema') != 1 or data.get('fingerprint') != fingerprint:
+            return None
+        games = data.get('games')
+        if not isinstance(games, dict) or len(games) > 1000:
+            return None
+        if any(not isinstance(game, str) or not game or len(game) > 500 or game != game.casefold()
+               or not isinstance(stem, str) or not stem or len(stem) > 120 or '/' in stem or '\\' in stem
+               for game, stem in games.items()):
+            return None
+        return games
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
+def _save_builtin_index_cache(path: Path, fingerprint: str, games: dict[str, str]) -> None:
+    temporary = None
+    try:
+        if path.is_symlink() or path.is_junction():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.builtin-index-', delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump({'schema': 1, 'fingerprint': fingerprint, 'games': games}, stream)
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    except OSError:
+        pass  # a performance cache must never prevent startup
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def builtin_game_index(archipelago_dir: Path, *, cache_path: Path | None = None) -> dict[str, str]:
     """Best-effort static index game name -> builtin world folder stem.
 
     This avoids importing all worlds merely to decide which builtin folder must be
@@ -78,6 +146,11 @@ def builtin_game_index(archipelago_dir: Path) -> dict[str, str]:
     result: dict[str, str] = {}
     if not worlds_dir.is_dir():
         return result
+    fingerprint = _builtin_index_fingerprint(worlds_dir) if cache_path is not None else None
+    if fingerprint is not None:
+        cached = _read_builtin_index_cache(cache_path, fingerprint)
+        if cached is not None:
+            return cached
     for entry in worlds_dir.iterdir():
         if not entry.is_dir() or entry.name.startswith(("_", ".")):
             continue
@@ -98,6 +171,8 @@ def builtin_game_index(archipelago_dir: Path) -> dict[str, str]:
         for game in games:
             if game:
                 result.setdefault(game.casefold(), entry.name)
+    if fingerprint is not None:
+        _save_builtin_index_cache(cache_path, fingerprint, result)
     return result
 
 

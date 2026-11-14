@@ -1,0 +1,31 @@
+ARRANQUE MÁS RÁPIDO Y HORAS EN 12/24 H — DARWIN 1.5.2
+
+INSTALAR
+
+Abre Actualizaciones → Buscar ahora. Apaga el bot y, cuando termine la
+descarga, pulsa Instalar y abrir el panel. Comprueba la versión 1.5.2.
+
+Para instalar el ZIP a mano: apaga el bot y cierra el panel. Copia el contenido
+de la carpeta Darwin del ZIP dentro de tu carpeta Darwin actual y acepta
+reemplazar. No crees una segunda carpeta Darwin dentro de la anterior.
+Abre INICIAR.bat. Se conservan data, .env, permisos, .venv y Archipelago.
+
+HORAS
+
+Al crear una partida, puedes escribir 14:00, 2:00pm, 2:00 PM o 2:00 p. m.
+Todos representan la misma hora en el UTC que hayas seleccionado.
+12am equivale a 00:00 y 12pm a 12:00. Sin AM/PM se usan las 24 horas.
+Las horas pasadas y combinaciones contradictorias como 14:00pm se rechazan.
+
+ARRANQUE AL PULSAR ENCENDER
+
+Se guarda el índice de juegos locales y se reutiliza mientras no cambien
+los módulos o manifiestos de Archipelago. El primer encendido lo prepara.
+También se evita volver a registrar comandos en Discord si no cambiaron.
+El registro se confirma la primera vez y se renueva al cambiar los comandos,
+la aplicación o el servidor; también después de siete días.
+
+La protección contra dos copias y el apagado al cerrar el panel se mantienen.
+Las partidas guardadas continúan restaurándose. CMD / Consola muestra el
+tiempo de preparación del catálogo y el arranque hasta Darwin listo.
+La velocidad final también depende de la conexión y de Discord.

@@ -64,6 +64,10 @@ Límites por defecto: 32 MB para adjunto directo de Discord y 512 MB para `impor
 - sin Observer, sin slot técnico, sin tracker personalizado y sin Text Client persistente;
 - no hay botón de consola; `/console` queda disponible solo para el organizador.
 
+## Hora de las partidas
+
+En el formulario de creación, **Hora local (24 h o AM/PM)** acepta tanto `14:00` como `2:00pm`, `2:00 PM` o `2:00 p. m.`. Todos representan la misma hora en la zona UTC seleccionada. `12am` es medianoche (`00:00`) y `12pm` es mediodía (`12:00`). Sin AM/PM se interpreta el formato de 24 horas. Se siguen rechazando fechas pasadas y horas contradictorias como `14:00pm`.
+
 ## Instalación limpia en Windows
 
 Descarga [Darwin organizado](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Darwin_organizado.zip) y extrae el ZIP en una carpeta nueva. Su primera capa contiene únicamente:
@@ -82,6 +86,12 @@ Darwin/
 La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No muevas un entorno virtual antiguo a mano: el primer inicio prepara uno para esta instalación. No enciendas las dos copias a la vez. No publiques las carpetas de datos ni el archivo de configuración.
 
 Para añadir las actualizaciones automáticas a una copia anterior, descarga [la actualización de Darwin](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/actualizaciones_automaticas.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
+
+### Encendido del bot
+
+Al pulsar **ENCENDER**, Darwin reutiliza el índice de juegos locales de `data/builtin_games.json` mientras los módulos y manifiestos de Archipelago no cambien. Si cambian, faltan los datos guardados o el archivo está dañado, reconstruye el índice sin importar los juegos. El primer encendido después de instalar esta mejora prepara esos datos.
+
+El registro confirmado de comandos se guarda en `data/discord_commands.json`. Los arranques siguientes omiten la petición de registro si los comandos, la aplicación y el servidor siguen iguales. Un cambio de opciones, descripciones o ámbito fuerza su actualización; también se renueva después de siete días. Se mantiene la comprobación del panel de estado que impide encender dos copias. **CMD / Consola** muestra cuánto tarda el catálogo y el tiempo hasta que Darwin está listo; la conexión a Discord depende también de la red y del servicio.
 
 ## Actualizaciones desde el panel
 
