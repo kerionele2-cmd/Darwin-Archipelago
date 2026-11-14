@@ -25,10 +25,15 @@ def _connect_worker(project: Path, results: queue.Queue) -> None:
     try:
         message = actualizador.connect_github(project)
         result = {"status": "connected", "message": message}
+    except actualizador.UpdateError as exc:
+        # These messages are curated by the updater. Do not replace a missing
+        # Git/GCM, cancelled login, network or repository-access error with the
+        # same generic warning. Unexpected exceptions remain hidden below.
+        result = {"status": "auth_required", "message": str(exc)}
     except Exception:
         result = {"status": "auth_required", "message": (
-            "No se pudo conectar GitHub. Comprueba que Git para Windows esté instalado "
-            "con Git Credential Manager y vuelve a intentarlo."
+            "No se pudo completar la conexión con GitHub. Cierra y vuelve a abrir Darwin "
+            "e inténtalo otra vez."
         )}
     results.put(("connect", result))
 
@@ -134,6 +139,7 @@ class UpdatesTab:
         if self.closed or self.busy:
             return
         self.busy = True
+        self.next_check = time.monotonic() + CHECK_INTERVAL_SECONDS
         self.status.set("Conectando GitHub. Completa el inicio de sesión si se abre el navegador…")
         self.render()
         threading.Thread(target=_connect_worker, args=(self.project, self.results), daemon=True).start()

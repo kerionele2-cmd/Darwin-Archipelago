@@ -1,2 +1,2 @@
-Darwin Archipelago REMAKE 1.5.2
+Darwin Archipelago REMAKE 1.5.3
 Base Archipelago: 0.6.8 runtime completo

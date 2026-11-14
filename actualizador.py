@@ -215,26 +215,100 @@ def _compatible(root: Path, manifest: dict) -> None:
         raise IncompatibleUpdate("Las dependencias cambiaron. Usa la instalación completa para actualizarlas.")
 
 
+def _git_executable() -> str:
+    found = shutil.which('git')
+    if found:
+        return found
+    # A panel opened before Git was installed can still have the old PATH.
+    # Check only standard installation locations; never run a shell search.
+    for variable, suffix in (
+        ('ProgramW6432', 'Git/cmd/git.exe'), ('ProgramFiles', 'Git/cmd/git.exe'),
+        ('ProgramFiles(x86)', 'Git/cmd/git.exe'), ('LOCALAPPDATA', 'Programs/Git/cmd/git.exe'),
+    ):
+        prefix = os.environ.get(variable)
+        if prefix:
+            candidate = Path(prefix) / suffix
+            if candidate.is_file():
+                return str(candidate)
+    raise AuthRequired(
+        'No encuentro Git para Windows en este PC. Instálalo desde https://git-scm.com/download/win '
+        'con Git Credential Manager y vuelve a abrir Darwin.'
+    )
+
+
+def _git_options(environment: dict) -> dict:
+    return dict(capture_output=True, text=True, encoding='utf-8', errors='replace', env=environment,
+                **({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}))
+
+
+def _credential_command(git: str, environment: dict) -> list[str]:
+    options = _git_options(environment)
+    try:
+        configured = subprocess.run(
+            [git, 'config', '--get-urlmatch', 'credential.helper', f'https://github.com/{REPOSITORY}.git'],
+            stdin=subprocess.DEVNULL, timeout=5, **options,
+        )
+        if configured.returncode == 0 and configured.stdout.strip():
+            return [git]
+        if configured.returncode not in (0, 1):
+            raise AuthRequired('Git no pudo leer su configuración. Repara la instalación de Git para Windows y vuelve a intentarlo.')
+        for helper in ('manager', 'manager-core'):
+            available = subprocess.run([git, f'credential-{helper}', '--version'],
+                                       stdin=subprocess.DEVNULL, timeout=5, **options)
+            if available.returncode == 0:
+                # Configure this invocation only. Keep the user's global Git
+                # configuration and other services' credentials unchanged.
+                return [git, '-c', 'credential.helper=', '-c', f'credential.helper={helper}']
+    except (OSError, subprocess.SubprocessError):
+        raise AuthRequired('No pude comprobar el gestor de acceso de Git. Repara Git para Windows con Git Credential Manager y vuelve a intentarlo.') from None
+    raise AuthRequired(
+        'Git está instalado, pero no encuentro Git Credential Manager. '
+        'Vuelve a ejecutar el instalador de Git para Windows y selecciona Git Credential Manager.'
+    )
+
+
 def _git_credential(*, interactive: bool = False) -> dict:
     environment = dict(os.environ, GIT_TERMINAL_PROMPT="0",
-                       GCM_INTERACTIVE="Always" if interactive else "Never")
-    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+                       GCM_INTERACTIVE="Always" if interactive else "Never",
+                       GCM_GUI_PROMPT='1' if interactive else '0')
+    if interactive:
+        # pythonw has no terminal. Request GCM's browser OAuth flow explicitly
+        # rather than an invisible terminal or authentication-mode prompt.
+        environment['GCM_GITHUB_AUTHMODES'] = 'browser'
+    command = _credential_command(_git_executable(), environment)
     try:
         result = subprocess.run(
-            ["git", "-c", f"credential.interactive={'true' if interactive else 'false'}", "credential", "fill"],
+            [*command, '-c', f"credential.interactive={'true' if interactive else 'false'}", 'credential', 'fill'],
             input=f"protocol=https\nhost=github.com\npath={REPOSITORY}.git\n\n",
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            env=environment, timeout=120 if interactive else 10, **options,
+            timeout=300 if interactive else 10, **_git_options(environment),
         )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise AuthRequired("Conecta GitHub para acceder a las actualizaciones del repositorio privado.") from exc
+    except subprocess.TimeoutExpired:
+        raise AuthRequired('Se agotó el tiempo para conectar GitHub. Pulsa Conectar GitHub y completa el inicio de sesión en el navegador.') from None
+    except (OSError, subprocess.SubprocessError):
+        raise AuthRequired('No pude ejecutar el acceso de Git. Repara Git para Windows con Git Credential Manager y vuelve a intentarlo.') from None
     fields = {}
     for line in result.stdout.splitlines():
         key, separator, value = line.partition("=")
         if separator and key in ("username", "password") and value and "\r" not in value and "\n" not in value:
             fields[key] = value
     if result.returncode != 0 or not fields.get("password"):
-        raise AuthRequired("Conecta GitHub. Si no se abre el acceso, instala Git para Windows con Git Credential Manager.")
+        # Helper output can contain credentials. Classify known causes without
+        # ever showing stdout/stderr or an exception from the subprocess.
+        error = (result.stderr or '').casefold()
+        if any(word in error for word in ('cancelled', 'canceled', 'user cancelled', 'user canceled')):
+            raise AuthRequired('El inicio de sesión en GitHub se canceló. Pulsa Conectar GitHub para volver a intentarlo.')
+        if any(word in error for word in ('could not resolve', 'unable to resolve', 'unable to connect',
+                                         'network is unreachable', 'connection timed out', 'certificate')):
+            raise AuthRequired('Git no pudo establecer una conexión segura con GitHub. Comprueba la conexión y la fecha y hora de Windows.')
+        if any(word in error for word in ('is not a git command', 'is not recognized', 'not found')):
+            raise AuthRequired('El gestor de acceso configurado en Git no está disponible. Repara Git para Windows e incluye Git Credential Manager.')
+        if not interactive:
+            raise AuthRequired('Conecta GitHub para acceder a las actualizaciones del repositorio privado.')
+        raise AuthRequired(
+            'Git no pudo abrir o completar el acceso en el navegador. '
+            'Repara Git para Windows con Git Credential Manager y vuelve a pulsar Conectar GitHub.'
+        )
+    fields['_git_command'] = command
     return fields
 
 
@@ -288,9 +362,10 @@ def connect_github(root: Path) -> str:
     value = (f"protocol=https\nhost=github.com\npath={REPOSITORY}.git\n"
              f"username={credential.get('username', 'oauth2')}\npassword={credential['password']}\n\n")
     try:
-        result = subprocess.run(["git", "credential", "approve"], input=value, capture_output=True,
-                                text=True, encoding="utf-8", timeout=15,
-                                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
+        command = credential.get('_git_command') or [_git_executable()]
+        environment = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='Never', GCM_GUI_PROMPT='0')
+        result = subprocess.run([*command, 'credential', 'approve'], input=value,
+                                timeout=15, **_git_options(environment))
         if result.returncode != 0:
             raise OSError("credential approval failed")
     except (OSError, subprocess.SubprocessError):

@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Arranque más rápido al pulsar ENCENDER: reutiliza el índice local de juegos mientras sus archivos no cambien y evita registrar otra vez comandos de Discord que ya están actualizados. El formulario acepta horas en 24 h o AM/PM: 14:00, 2:00pm y 2:00 PM son equivalentes; 12am es medianoche y 12pm es mediodía. Conserva las partidas y la protección contra dos copias.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.2-f2a98314e68a.zip",
+  "notes": "Corrige Conectar GitHub cuando no se abre el navegador: busca Git en las ubicaciones habituales de Windows, utiliza Git Credential Manager si está instalado pero no configurado y solicita el acceso por navegador. El panel muestra la causa concreta del fallo y mantiene el aviso visible. Incluye las mejoras de arranque y horas 12/24 h de 1.5.2.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.3-13b8f2b44b2a.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "f2a98314e68a3657e7c654feeef5ac7d6654bd3d3cd418b9ae4eba7672690520",
-  "size": 179884,
-  "version": "1.5.2"
+  "sha256": "13b8f2b44b2a381785657d327a6d3c1d82b640a422c7130822e64ad6b0326d3d",
+  "size": 181324,
+  "version": "1.5.3"
 }
