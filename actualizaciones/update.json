@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Corrige Conectar GitHub cuando no se abre el navegador: busca Git en las ubicaciones habituales de Windows, utiliza Git Credential Manager si está instalado pero no configurado y solicita el acceso por navegador. El panel muestra la causa concreta del fallo y mantiene el aviso visible. Incluye las mejoras de arranque y horas 12/24 h de 1.5.2.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.3-13b8f2b44b2a.zip",
+  "notes": "Nuevo icono de Darwin para el panel, la configuración y su ventana en la barra de tareas de Windows. Incluye tamaños con transparencia y una identidad propia de aplicación. Cierra y vuelve a abrir el panel después de instalar. Conserva las partidas e incluye las mejoras anteriores de conexión, arranque y horas 12/24 h.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.4-a57f200e5e9b.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "13b8f2b44b2a381785657d327a6d3c1d82b640a422c7130822e64ad6b0326d3d",
-  "size": 181324,
-  "version": "1.5.3"
+  "sha256": "a57f200e5e9b4aad63a37489a54c8a15a6ffee0b9c08b6300d896b783ad55dde",
+  "size": 300006,
+  "version": "1.5.4"
 }

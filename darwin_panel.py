@@ -35,6 +35,7 @@ except ImportError:  # Python sin Tcl/Tk
     sys.exit(1)
 
 from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError
+from app_icon import apply_window_icon, set_taskbar_identity
 from session_actions import read_result, submit_action
 from session_overview import SessionFile, SessionOverview, SessionSnapshot, read_session_snapshot
 from status_panel import release_panel
@@ -74,7 +75,9 @@ class App:
         self._action_updates: queue.Queue[dict] = queue.Queue()
         self._action_worker_running = False
         self._next_action_poll = 0.0
+        set_taskbar_identity()
         self.root = tk.Tk()
+        apply_window_icon(self.root)
         self.root.title("Darwin Panel")
         self.root.geometry("980x700")
         self.root.minsize(760, 540)

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 APP_DIRECTORY = "Darwin"
 LAUNCHER = "INICIAR.bat"
 APP_MODULES = (
+    "app_icon.py",
     "resource_usage.py", "stress_runner.py", "stress_tab.py",
     "actualizador.py", "update_lock.py", "update_tab.py",
     "ap_client.py", "archipelago_webhost.py", "bootstrap_archipelago.py",

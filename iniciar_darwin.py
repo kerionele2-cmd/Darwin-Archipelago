@@ -191,6 +191,7 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     from tkinter import filedialog, messagebox, ttk
     from bot_runner import runtime_environment
     from config import load_admin_user_id, parse_admin_user_id, save_admin_user_id
+    from app_icon import apply_window_icon, set_taskbar_identity
     from dotenv import set_key
 
     values = runtime_environment(root)
@@ -205,7 +206,9 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
         return False
     values['DISCORD_ADMIN_USER_ID'] = str(admin_id) if admin_id is not None else ''
 
+    set_taskbar_identity()
     window = tk.Toplevel(parent) if parent is not None else tk.Tk()
+    apply_window_icon(window)
     window.title('Configuración de Darwin' if force else 'Preparar Darwin')
     window.geometry('740x590')
     window.minsize(680, 560)
