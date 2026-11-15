@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Darwin unificado: el panel y el bot comparten Darwin.exe, el nombre, el icono y la misma identidad de aplicación en Windows. Se elimina la prueba de estrés del panel y del programa. Se mantienen Sesiones, CMD / Consola, Actualizaciones y el apagado del bot al cerrar la ventana. Las partidas y los informes antiguos se conservan.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.6-0aaa983b255a.zip",
+  "notes": "Evita que Discord confunda Darwin con el juego Darwin Project usando DarwinArchipelago.exe. El panel y el bot conservan la identidad visible Darwin. Tras actualizar, puedes añadirlo una vez en Discord: Ajustes de usuario > Juegos registrados > Añadirlo, con el nombre Darwin Archipelago.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.7-8dc7d9df67e1.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "0aaa983b255a0710f70de588e931076075a1bb6e320fa414c449e239d06bfc28",
-  "size": 291896,
-  "version": "1.5.6"
+  "sha256": "8dc7d9df67e12f5ee9316b0d581355f50f1faf8cebd5b866171ed80475e6dbac",
+  "size": 291953,
+  "version": "1.5.7"
 }

@@ -1,0 +1,31 @@
+IDENTIFICACIÓN CORRECTA EN DISCORD — DARWIN 1.5.7
+
+Discord registra darwin.exe como el juego Darwin Project. Para evitar esa
+coincidencia, el archivo interno pasa a llamarse DarwinArchipelago.exe.
+En Windows, el panel y el bot continúan compartiendo el nombre Darwin,
+su icono y la misma identidad de aplicación.
+
+INSTALAR DESDE EL PANEL
+
+Abre Actualizaciones → Buscar ahora. Apaga el bot y, cuando termine la
+descarga, pulsa Instalar y abrir el panel. Comprueba la versión 1.5.7.
+
+INSTALAR EL ZIP A MANO
+
+1. Apaga el bot y cierra las ventanas anteriores de Darwin.
+2. Extrae este ZIP.
+3. Copia el contenido de su carpeta Darwin dentro de tu carpeta Darwin actual.
+4. Acepta reemplazar los archivos. No crees otra carpeta Darwin dentro de ella.
+5. Abre INICIAR.bat y espera a que termine de aparecer el panel.
+
+AÑADIR EL NOMBRE CORRECTO EN DISCORD
+
+1. Con Darwin abierto, entra en Ajustes de usuario → Juegos registrados.
+2. Pulsa Añadirlo y selecciona la aplicación Darwin.
+3. Ponle Darwin Archipelago si necesitas ajustar el nombre de esa entrada.
+4. La entrada antigua Darwin Project puede seguir en la lista hasta que
+   la retires desde Discord. Puedes elegir si compartir la actividad allí.
+
+El nombre interno evita la coincidencia con ese juego; la entrada de actividad
+y su visibilidad se gestionan desde Discord. Se conservan las partidas,
+YAML/APWorld, salas, configuración y permisos. La prueba de estrés sigue retirada.

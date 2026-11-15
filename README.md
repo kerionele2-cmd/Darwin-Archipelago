@@ -87,9 +87,15 @@ La configuración, sesiones, generador y entorno quedan dentro de `Darwin/`. No 
 
 Desde 1.5.4 el panel y la configuración utilizan un icono de Darwin, preparado en varios tamaños con transparencia. Windows identifica el panel como Darwin para mostrarlo con su propio icono en la barra de tareas. Cierra y vuelve a abrir el panel después de instalar esta actualización para aplicar el cambio.
 
-Desde 1.5.6 el panel y el bot comparten **Darwin** (`Darwin.exe`) en Windows: el mismo ejecutable, descripción, icono e identidad de aplicación. Así se presentan bajo un solo nombre en el Administrador de tareas. El número entre paréntesis cuenta los procesos internos. Se prepara una copia privada dentro de `.venv/.darwin-host-…/`; los ejecutables originales de Python, sus DLL y `pyvenv.cfg` se conservan. Se utiliza el mismo entorno y sus dependencias. El arranque inicial puede mostrar Python brevemente durante la preparación; las ventanas y tareas que siguen abiertas utilizan la identidad de Darwin.
+El panel y el bot comparten **Darwin** en Windows: el mismo ejecutable, descripción, icono e identidad de aplicación. Desde 1.5.7 el archivo se llama `DarwinArchipelago.exe` para distinguirlo de juegos ajenos. Así se presentan bajo un solo nombre en el Administrador de tareas. El número entre paréntesis cuenta los procesos internos. Se prepara una copia privada dentro de `.venv/.darwin-host-…/`; los ejecutables originales de Python, sus DLL y `pyvenv.cfg` se conservan. Se utiliza el mismo entorno y sus dependencias. El arranque inicial puede mostrar Python brevemente durante la preparación; las ventanas y tareas que siguen abiertas utilizan la identidad de Darwin.
 
 Estas copias se comprueban antes de usarse y se reconstruyen cuando cambia Python, la versión del programa o su icono. Una versión nueva utiliza su propia carpeta para no reemplazar un ejecutable que todavía esté en uso. Si Windows no permite preparar o abrir esas copias, el programa puede continuar con el intérprete habitual. Cerrar el panel y el apagado supervisado siguen cerrando el bot y sus procesos.
+
+### Identificación en Discord
+
+El catálogo de detección de Discord registra `darwin.exe` como **Darwin Project**. El nombre interno `DarwinArchipelago.exe` evita esa coincidencia, manteniendo **Darwin** como nombre visible en Windows.
+
+Después de actualizar, cierra las ventanas anteriores y abre **INICIAR.bat**. En Discord entra en **Ajustes de usuario → Juegos registrados → Añadirlo**, selecciona la aplicación Darwin y ponle **Darwin Archipelago** si necesitas ajustar su nombre. Este registro se hace una vez desde Discord. La entrada antigua de Darwin Project puede seguir en su lista hasta que la retires allí. La visibilidad de la actividad se controla desde esos ajustes de Discord.
 
 Para añadir las actualizaciones automáticas a una copia anterior, descarga [la actualización de Darwin](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/actualizaciones_automaticas.zip). Apaga el bot, cierra el panel y combina la carpeta `Darwin` del ZIP con la existente, aceptando reemplazar los archivos. Conserva tu carpeta `data`, tu `.env` y tu entorno; el ZIP no contiene reemplazos para ellos. Abre de nuevo **INICIAR.bat**. Si tu instalación tiene todos los archivos sueltos, copia el contenido de `Darwin` del ZIP junto a tu `bot.py`.
 
