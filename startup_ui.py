@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shlex
@@ -10,9 +11,28 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 START = b"FAROL_PREPARE\n"
+
+
+@contextmanager
+def _startup_files():
+    directory = tempfile.TemporaryDirectory(prefix='farol-startup-')
+    try:
+        yield directory.name
+    finally:
+        # Windows may finish releasing inherited log handles just after a
+        # terminated process signals. Wait briefly, without ignoring failures.
+        for attempt in range(40):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if attempt == 39:
+                    raise
+                time.sleep(.025)
 
 
 def _watch_parent() -> None:
@@ -136,7 +156,7 @@ def welcome(root: Path) -> tuple[Path, bool] | None:
         window.quit()
 
     window.protocol('WM_DELETE_WINDOW', close)
-    with tempfile.TemporaryDirectory(prefix='farol-startup-') as directory:
+    with _startup_files() as directory:
         result_path = Path(directory) / 'result.json'
         log = Path(directory) / 'startup.log'
         with log.open('wb') as output:
@@ -184,6 +204,8 @@ def welcome(root: Path) -> tuple[Path, bool] | None:
                     process.wait(timeout=5)
                     if process.stdin is not None:
                         process.stdin.close()
+                    if os.name == 'nt':
+                        process._handle.Close()
                 progress.stop()
                 window.destroy()
     return None if cancelled else outcome
