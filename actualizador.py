@@ -30,6 +30,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_FILES = 128
 UPDATABLE_FILES = (
+    "launcher_assets.py",
     "desktop_entry.py",
     "startup_ui.py",
     "windows_host.py",

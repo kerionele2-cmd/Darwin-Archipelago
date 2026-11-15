@@ -265,8 +265,6 @@ Path(__file__).with_name('launched.json').write_text(json.dumps({
     'args':sys.argv[1:], 'console':ctypes.windll.kernel32.GetConsoleWindow(),
     'pid':os.getpid(), 'parent':os.getppid()}))
 ''', encoding='utf-8')
-                from desktop_entry import install_entry
-                self.assertEqual(install_entry(app),base/'INICIAR.vbs')
                 host = Path(os.environ['SystemRoot']) / 'System32' / 'wscript.exe'
                 subprocess.run([str(host), str(base / 'INICIAR.vbs')], check=True,
                                timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)

@@ -53,62 +53,69 @@ def _owned_batch(path: Path) -> bool:
     return _plain(path) and _digest(path.read_bytes()) in LEGACY_BATCH_HASHES
 
 
-def install_entry(root: Path) -> Path | None:
-    """Keep the active install selected; leave edited scripts and Git checkouts alone.
+def _owned_native(path: Path) -> bool:
+    from launcher_assets import HASHES
+    return _plain(path) and hashlib.sha256(path.read_bytes()).hexdigest() in HASHES.values()
 
-    Call while the desktop owns its installation lease. Every retired launcher
-    remains recoverable inside the application directory; private data is untouched.
-    """
+
+def install_entry(root: Path) -> Path | None:
+    """Install the native GUI entry, preserving the active install and old files."""
+    from launcher_assets import HASHES, launcher_bytes
     temporary = None
     backup = None
     try:
         root = root.resolve()
         if (root / '.git').exists() or not _plain(root / 'iniciar_darwin.py'):
             return None
-        directory = root
-        layout = 'flat'
+        directory, layout = root, 'flat'
         if root.name.casefold() in {'farol', 'darwin'}:
             parent = root.parent
-            if _owned_gui(parent / 'INICIAR.vbs') or _owned_batch(parent / 'INICIAR.bat'):
+            if (_owned_native(parent/'Farol.exe') or _owned_gui(parent/'INICIAR.vbs')
+                    or _owned_batch(parent/'INICIAR.bat')):
                 directory = parent
                 layout = 'Farol' if root.name.casefold() == 'farol' else 'Darwin'
             elif any((parent/name).exists() or (parent/name).is_symlink()
-                     for name in ('INICIAR.vbs', 'INICIAR.bat')):
+                     for name in ('Farol.exe','INICIAR.vbs','INICIAR.bat')):
                 return None
         if (directory / '.git').exists():
             return None
-        gui, batch = directory / 'INICIAR.vbs', directory / 'INICIAR.bat'
-        if any(path.is_symlink() or path.is_junction() for path in (gui, batch)):
+        target = directory/'Farol.exe'
+        gui, batch = directory/'INICIAR.vbs', directory/'INICIAR.bat'
+        if any(path.is_symlink() or path.is_junction() for path in (target,gui,batch)):
             return None
-        if (gui.exists() or gui.is_symlink()) and not _owned_gui(gui):
+        if target.exists() and not _owned_native(target):
             return None
-        if (batch.exists() or batch.is_symlink()) and not _owned_batch(batch):
+        if gui.exists() and not _owned_gui(gui):
             return None
-        desired = _script(layout)
-        if not _plain(gui) or _canonical(gui.read_bytes()) != desired:
-            with tempfile.NamedTemporaryFile(dir=directory, prefix='.farol-inicio-', delete=False) as stream:
-                temporary = Path(stream.name)
-                stream.write(desired)
+        if batch.exists() and not _owned_batch(batch):
+            return None
+        if not _plain(target) or hashlib.sha256(target.read_bytes()).hexdigest()!=HASHES[layout]:
+            data = launcher_bytes(layout)
+            with tempfile.NamedTemporaryFile(dir=directory,prefix='.farol-inicio-',delete=False) as stream:
+                temporary=Path(stream.name)
+                stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            temporary.replace(gui)
-            temporary = None
-        if _owned_batch(batch):
-            backups = root / 'inicio_anterior'
+            temporary.replace(target)
+            temporary=None
+        retired = [path for path,owned in ((gui,_owned_gui),(batch,_owned_batch)) if owned(path)]
+        if retired:
+            backups=root/'inicio_anterior'
             if backups.is_symlink() or backups.is_junction():
-                return gui
-            backups.mkdir(mode=0o700, exist_ok=True)
-            fd, filename = tempfile.mkstemp(prefix='INICIAR-', suffix='.bat', dir=backups)
-            os.close(fd)
-            backup = Path(filename)
-            batch.replace(backup)
-            backup = None
-        return gui
+                return target
+            backups.mkdir(mode=0o700,exist_ok=True)
+            for path in retired:
+                fd,filename=tempfile.mkstemp(prefix='INICIAR-',suffix=path.suffix,dir=backups)
+                os.close(fd)
+                backup=Path(filename)
+                path.replace(backup)
+                backup=None
+        return target
     except OSError:
-        logging.getLogger('farol.startup').warning('No pude reorganizar el acceso de inicio; se conserva el acceso anterior.')
+        logging.getLogger('farol.startup').warning('No pude preparar el acceso Farol.exe; se conserva el acceso anterior.')
         return None
     finally:
-        for path in (temporary, backup):
+        for path in (temporary,backup):
             if path is not None:
                 try:
                     path.unlink(missing_ok=True)

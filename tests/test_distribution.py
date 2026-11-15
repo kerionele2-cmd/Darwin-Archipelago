@@ -43,7 +43,7 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(empaquetar(self.root, self.output), self.output)
 
         names = self.names()
-        self.assertEqual({n.split("/", 1)[0] for n in names}, {"INICIAR.vbs", "Farol"})
+        self.assertEqual({n.split("/", 1)[0] for n in names}, {"Farol.exe", "Farol"})
         self.assertIn("Farol/INICIAR.bat", names)
         self.assertIn("Farol/iniciar_darwin.py", names)
         self.assertIn("Farol/session_overview.py", names)

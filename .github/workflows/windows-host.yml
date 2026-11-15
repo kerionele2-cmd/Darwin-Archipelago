@@ -12,6 +12,9 @@ on:
       - iniciar_darwin.py
       - startup_ui.py
       - desktop_entry.py
+      - desktop/**
+      - launcher_assets.py
+      - tests/test_native_entry.py
       - bootstrap_archipelago.py
       - INICIAR.vbs
       - INICIAR.bat
@@ -40,5 +43,18 @@ jobs:
           architecture: x64
       - name: Install configuration parser for the supervised launch check
         run: python -m pip install python-dotenv==1.2.4
+      - name: Build the native GUI entry and its verified update assets
+        shell: pwsh
+        run: ./desktop/build_entry.ps1
       - name: Check real executable identity, virtual environment and icons
-        run: python -m unittest tests.test_windows_host tests.test_native_host_launch tests.test_startup_welcome tests.test_desktop_entry -v
+        run: python -m unittest tests.test_windows_host tests.test_native_host_launch tests.test_startup_welcome tests.test_desktop_entry tests.test_native_entry -v
+      - name: Retain the verified native entry for distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: farol-native-entry
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .build-entry/Farol.exe
+            .build-entry/launcher_assets.py
+            .build-entry/provenance.json

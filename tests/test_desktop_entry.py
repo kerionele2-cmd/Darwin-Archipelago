@@ -46,9 +46,9 @@ class DesktopEntryTests(unittest.TestCase):
         original = (ROOT/'INICIAR.bat').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
         batch.write_bytes(original)
         result = desktop_entry.install_entry(root)
-        self.assertEqual(result,self.base/'INICIAR.vbs')
+        self.assertEqual(result,self.base/'Farol.exe')
         self.assertFalse(batch.exists())
-        self.assertEqual({p.name for p in self.base.iterdir()}, {'Farol','INICIAR.vbs'})
+        self.assertEqual({p.name for p in self.base.iterdir()}, {'Farol','Farol.exe'})
         backups = list((root/'inicio_anterior').glob('*.bat'))
         self.assertEqual(len(backups),1)
         self.assertEqual(backups[0].read_bytes(),original)
@@ -59,8 +59,9 @@ class DesktopEntryTests(unittest.TestCase):
     def test_flat_install_stays_flat_and_gets_its_own_gui_entry(self):
         root = self.app('')
         (root/'INICIAR.bat').write_bytes((ROOT/'INICIAR.bat').read_bytes())
-        self.assertEqual(desktop_entry.install_entry(root),root/'INICIAR.vbs')
-        self.assertIn(b'app = base\n',(root/'INICIAR.vbs').read_bytes())
+        self.assertEqual(desktop_entry.install_entry(root),root/'Farol.exe')
+        from launcher_assets import launcher_bytes
+        self.assertEqual((root/'Farol.exe').read_bytes(),launcher_bytes('flat'))
         self.assertFalse((root/'INICIAR.bat').exists())
         self.check_preserved(root)
 
@@ -71,8 +72,9 @@ class DesktopEntryTests(unittest.TestCase):
         (other/'iniciar_darwin.py').write_bytes(b'# another installation')
         (self.base/'INICIAR.bat').write_bytes((ROOT/'INICIAR.bat').read_bytes())
         gui = desktop_entry.install_entry(root)
-        self.assertEqual(gui,self.base/'INICIAR.vbs')
-        self.assertIn(b'app = fs.BuildPath(base, "Darwin")\n',gui.read_bytes())
+        self.assertEqual(gui,self.base/'Farol.exe')
+        from launcher_assets import launcher_bytes
+        self.assertEqual(gui.read_bytes(),launcher_bytes('Darwin'))
         self.check_preserved(root)
 
     def test_custom_launchers_are_preserved_without_changing_their_environment(self):
@@ -83,7 +85,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIsNone(desktop_entry.install_entry(root))
         self.assertEqual((self.base/'INICIAR.bat').read_bytes(),custom)
         self.assertEqual((root/'INICIAR.bat').read_bytes(),custom)
-        self.assertFalse((self.base/'INICIAR.vbs').exists())
+        self.assertFalse((self.base/'Farol.exe').exists())
         self.assertFalse((root/'INICIAR.vbs').exists())
         self.check_preserved(root)
 
@@ -95,6 +97,29 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIsNone(desktop_entry.install_entry(root))
         self.assertEqual((root/'INICIAR.vbs').read_bytes(),custom)
         self.assertTrue((root/'INICIAR.bat').exists())
+        self.check_preserved(root)
+
+    def test_native_entry_retires_the_known_vbs_without_using_its_file_association(self):
+        root = self.app()
+        original = desktop_entry._script('Farol')
+        (self.base/'INICIAR.vbs').write_bytes(original)
+        target = desktop_entry.install_entry(root)
+        self.assertEqual(target,self.base/'Farol.exe')
+        self.assertFalse((self.base/'INICIAR.vbs').exists())
+        self.assertEqual({p.name for p in self.base.iterdir()},{'Farol','Farol.exe'})
+        backups=list((root/'inicio_anterior').glob('*.vbs'))
+        self.assertEqual(len(backups),1)
+        self.assertEqual(backups[0].read_bytes(),original)
+        self.check_preserved(root)
+
+    def test_an_unrecognized_executable_is_preserved(self):
+        root = self.app('')
+        custom = b'MZ-custom-user-file'
+        (root/'Farol.exe').write_bytes(custom)
+        (root/'INICIAR.vbs').write_bytes(desktop_entry.ENTRY_SCRIPT)
+        self.assertIsNone(desktop_entry.install_entry(root))
+        self.assertEqual((root/'Farol.exe').read_bytes(),custom)
+        self.assertTrue((root/'INICIAR.vbs').exists())
         self.check_preserved(root)
 
     def test_custom_parent_entry_keeps_the_internal_compatibility_script_in_place(self):
