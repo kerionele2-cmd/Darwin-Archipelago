@@ -151,6 +151,21 @@ raise SystemExit(startup_ui.prepare_worker(Path(sys.argv[2]).parent,Path(sys.arg
         self.assertEqual(spawn.call_args.kwargs['env'], {})
         self.assertEqual(spawn.call_args.kwargs['creationflags'], 0x08000000)
 
+    def test_windowed_python_uses_the_welcome_without_requiring_new_launcher_arguments(self):
+        gui = self.root / '.venv' / 'Scripts' / 'pythonw.exe'
+        gui.parent.mkdir(parents=True)
+        gui.write_bytes(b'offline fixture')
+        with patch.object(launcher, 'ROOT', self.root), \
+                patch.object(launcher, 'os', SimpleNamespace(name='nt', environ={})), \
+                patch.object(sys, 'executable', str(gui)), \
+                patch.object(launcher, '_apply_startup_update') as recovery, \
+                patch('startup_ui.welcome', return_value=None) as welcome, \
+                patch.object(launcher.subprocess, 'Popen') as spawn:
+            self.assertEqual(launcher.main([]),0)
+        recovery.assert_called_once_with([])
+        welcome.assert_called_once_with(self.root)
+        spawn.assert_not_called()
+
 
 @unittest.skipUnless(os.name == 'nt' or os.environ.get('DISPLAY'), 'Desktop display required')
 class WelcomeWindowTests(unittest.TestCase):
@@ -234,7 +249,7 @@ Path(__file__).with_name('launched.json').write_text(json.dumps({
                     time.sleep(.03)
                 self.assertTrue(result.is_file(), folder)
                 data = json.loads(result.read_text())
-                self.assertEqual(data['args'], ['--welcome'])
+                self.assertEqual(data['args'], [])
                 self.assertFalse(data['console'])
                 import ctypes
                 from ctypes import wintypes

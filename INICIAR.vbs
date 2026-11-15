@@ -17,7 +17,7 @@ If fs.FileExists(python) Then
 Else
   command = "pyw.exe -3.12"
 End If
-command = command & " " & Q(fs.BuildPath(app, "iniciar_darwin.py")) & " --welcome"
+command = command & " " & Q(fs.BuildPath(app, "iniciar_darwin.py"))
 On Error Resume Next
 sh.Run command, 1, False
 If Err.Number <> 0 Then
