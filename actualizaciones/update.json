@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Evita que Discord confunda Darwin con el juego Darwin Project usando DarwinArchipelago.exe. El panel y el bot conservan la identidad visible Darwin. Tras actualizar, puedes añadirlo una vez en Discord: Ajustes de usuario > Juegos registrados > Añadirlo, con el nombre Darwin Archipelago.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.7-8dc7d9df67e1.zip",
+  "notes": "Darwin pasa a llamarse Farol: panel, configuración, avisos, consola, actualizaciones y proceso FarolArchipelago.exe con el icono del farol. Conserva partidas y configuración, un solo grupo en Windows y el apagado al cerrar. No registra actividad ni superposición en Discord. Retira las entradas manuales antiguas desde Discord; su detección la controla ese cliente. El perfil de la cuenta del bot se cambia en Developer Portal.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.0-1f71fbbc31a1.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "8dc7d9df67e12f5ee9316b0d581355f50f1faf8cebd5b866171ed80475e6dbac",
-  "size": 291953,
-  "version": "1.5.7"
+  "sha256": "1f71fbbc31a1b83cffc48c4694c3f0447ea6c197aad8af6fe55785ce44507a3b",
+  "size": 264781,
+  "version": "1.6.0"
 }
