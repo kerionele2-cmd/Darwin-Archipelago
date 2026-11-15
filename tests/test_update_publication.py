@@ -80,6 +80,16 @@ class UpdatePublicationTests(unittest.TestCase):
                 self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
                 self.assertNotIn(b"private-publication-sentinel", archive.read(info))
 
+    def test_farol_name_keeps_the_update_contract_used_by_installed_darwin_clients(self):
+        (self.root / "VERSION.txt").write_text(
+            "Farol Archipelago REMAKE 1.6.0\nBase Archipelago: 0.6.8 runtime completo\n")
+        manifest = self.publish()
+        self.assertEqual(manifest["version"], "1.6.0")
+        self.assertIn("/darwin-bot-1.6.0-", manifest["package"])
+        with zipfile.ZipFile(self.package(manifest)) as archive:
+            self.assertEqual({name.split("/")[0] for name in archive.namelist()}, {"Darwin"})
+            self.assertIn(b"Farol Archipelago", archive.read("Darwin/VERSION.txt"))
+
     def test_unchanged_content_has_identical_hash_despite_mtime_and_notes_changes(self):
         first = self.publish(notas="First notes")
         package = self.package(first)

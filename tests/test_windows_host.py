@@ -24,11 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ResourceDataTests(unittest.TestCase):
     def test_version_information_is_a_complete_native_block(self):
-        data = host.version_resource('Darwin', 'DarwinArchipelago.exe', '1.5.7')
+        data = host.version_resource('Farol', 'FarolArchipelago.exe', '1.6.0')
         length, value_length, kind = struct.unpack_from('<HHH', data)
         self.assertEqual((length, value_length, kind), (len(data), 52, 0))
-        self.assertIn('Darwin\0'.encode('utf-16le'), data)
-        self.assertIn('DarwinArchipelago.exe\0'.encode('utf-16le'), data)
+        self.assertIn('Farol\0'.encode('utf-16le'), data)
+        self.assertIn('FarolArchipelago.exe\0'.encode('utf-16le'), data)
         self.assertIn(struct.pack('<HH', 0x409, 1200), data)
 
     def test_icon_group_references_every_embedded_png(self):
@@ -51,10 +51,10 @@ class ResourceDataTests(unittest.TestCase):
 @unittest.skipUnless(os.name == 'nt' and sys.version_info[:2] == (3, 12), 'Native Windows Python 3.12 check')
 class NativeWindowsHostTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix='Darwin prueba ñ ')
+        directory = tempfile.TemporaryDirectory(prefix='Farol prueba ñ ')
         self.addCleanup(directory.cleanup)
         self.project = Path(directory.name).resolve()
-        (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.7\n')
+        (self.project / 'VERSION.txt').write_text('Farol Archipelago REMAKE 1.6.0\n')
         venv.EnvBuilder(with_pip=False).create(self.project / '.venv')
         self.original = {path: host._sha(path) for path in (
             Path(sys.base_prefix) / 'python.exe', Path(sys.base_prefix) / 'pythonw.exe',
@@ -117,7 +117,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
     def test_panel_and_bot_share_the_executable_name_description_and_application_id(self):
         from app_icon import APP_USER_MODEL_ID
         self.assertEqual(self.hosts['panel'], self.hosts['bot'])
-        self.assertEqual(self.hosts['panel'].name, 'DarwinArchipelago.exe')
+        self.assertEqual(self.hosts['panel'].name, 'FarolArchipelago.exe')
         self.assertEqual(len(list(self.hosts['panel'].parent.glob('*.exe'))), 1)
         self.assertEqual(self.probe('panel')['app_id'], APP_USER_MODEL_ID)
         self.assertEqual(self.probe('bot')['app_id'], APP_USER_MODEL_ID)
@@ -186,7 +186,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
             env=host.host_environment(os.environ), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
-            (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.8\n')
+            (self.project / 'VERSION.txt').write_text('Farol Archipelago REMAKE 1.6.1\n')
             updated = host.prepare_windows_hosts(self.project)
             self.assertNotEqual(updated['bot'].parent, self.hosts['bot'].parent)
             self.assertEqual(host._sha(self.hosts['bot']), before)
@@ -211,7 +211,7 @@ api.GetModuleFileNameW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_uint]
 api.GetModuleFileNameW.restype=ctypes.c_uint
 assert api.GetModuleFileNameW(None,buffer,len(buffer))
 (directory/'native-worker.json').write_text(json.dumps({'pid':os.getpid(),'image':buffer.value,'executable':sys.executable}),encoding='utf-8')
-print('Darwin listo (offline native process check)',flush=True)
+print('Farol listo (offline native process check)',flush=True)
 while not (directory/'stop.request').exists():time.sleep(.02)
 ''', encoding='utf-8')
         data = self.project / 'data'

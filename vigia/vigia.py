@@ -1,4 +1,4 @@
-"""Vigía de Darwin: si el panel de estado dice 🟢 pero hace rato que no hay señal, lo pasa a 🔴.
+"""Vigía de Farol: si el panel de estado dice 🟢 pero hace rato que no hay señal, lo pasa a 🔴.
 
 Un bot caído no puede editar su propio mensaje, así que este script (que corre en OTRO sitio: GitHub Actions,
 una Raspberry, un PC siempre encendido...) hace de "perro guardián". Solo usa la librería estándar.
@@ -67,7 +67,7 @@ def check(api, channel_id: str, now: float | None = None) -> str:
         last = _epoch(msg.get("edited_timestamp")) or _epoch(msg.get("timestamp")) or now
         silent = now - last
         if silent < LIVE_WINDOW_SECONDS:
-            return f"Darwin da señal (hace {int(silent)} s): todo bien."
+            return f"Farol da señal (hace {int(silent)} s): todo bien."
         m = re.search(r"encendido \*\*(.+?)\*\*", emb.get("description") or "")
         operator = m.group(1) if m else "alguien"
         api("PATCH", f"/channels/{channel_id}/messages/{msg['id']}", {"embeds": [offline_embed(operator, last)]})

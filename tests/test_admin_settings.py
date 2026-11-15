@@ -20,7 +20,7 @@ class AdminSettingsTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="darwin-admin-settings-")
         self.addCleanup(temporary.cleanup)
-        self.project = Path(temporary.name) / "Darwin"
+        self.project = Path(temporary.name) / "Farol"
         self.project.mkdir()
         self.settings = self.project / "permisos_discord.json"
         self.env_file = self.project / ".env"

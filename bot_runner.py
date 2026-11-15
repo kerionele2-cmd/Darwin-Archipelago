@@ -11,7 +11,7 @@ from dotenv.main import DotEnv
 from windows_host import HOST_FILENAME, desktop_python, host_environment
 
 CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
-READY_MARKER = "Darwin listo"
+READY_MARKER = "Farol listo"
 STOP_FILE_NAME = "stop.request"  # la app lo crea; bot.py lo detecta y se apaga con calma
 MAX_QUEUED_LINES = 3000
 MAX_CONSOLE_LINE_CHARS = 4096
@@ -118,7 +118,7 @@ class BotRunner:
         except OSError:
             if not native:
                 raise
-            # Keep Darwin usable if Windows blocks a locally prepared host.
+            # Keep Farol usable if Windows blocks a locally prepared host.
             command = [str(self._plain_python_path()), *command[1:]]
             options['env'] = dict(env, DARWIN_PLAIN_HOST='1')
             self.proc = subprocess.Popen(command, **options)

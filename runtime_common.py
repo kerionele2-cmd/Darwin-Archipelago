@@ -30,7 +30,7 @@ def missing_archipelago_runtime_files(archipelago_dir: Path) -> list[str]:
     """Return required runtime resources missing from a bundled AP install.
 
     Archipelago's GitHub source ZIP is not equivalent to the complete release
-    runtime: several worlds depend on generated/binary data files. Darwin ships
+    runtime: several worlds depend on generated/binary data files. Farol ships
     a complete 0.6.8 tree and checks these sentinels before generation.
     """
     return [rel for rel in REQUIRED_ARCHIPELAGO_RUNTIME_FILES if not (archipelago_dir / rel).is_file()]
@@ -221,7 +221,7 @@ def configure_runtime(archipelago_dir: Path, user_dir: Path, explicit_stems: set
     Utils.user_path.cached_path = str(user_dir)
     return install_builtin_world_filter(archipelago_dir, user_dir, explicit_stems)
 
-# --- Darwin compatibility helpers for community APWorlds with vendored binary deps ---
+# --- Farol compatibility helpers for community APWorlds with vendored binary deps ---
 
 import contextlib
 import platform
@@ -278,9 +278,9 @@ def _validate_dk64_binary_deps(cache_dir: Path) -> tuple[bool, str]:
         from PIL import _imaging  # type: ignore  # noqa: F401
         # Do NOT require/import pyxdelta here. DK64 ships its own platform
         # vendor bundle and adds that extracted directory to sys.path during
-        # world import. Darwin only needs to override the incompatible Pillow
+        # world import. Farol only needs to override the incompatible Pillow
         # binary that caused the original `_imaging` failure. Requiring
-        # pyxdelta in Darwin's private cache incorrectly rejected otherwise
+        # pyxdelta in Farol's private cache incorrectly rejected otherwise
         # usable DK64 APWorlds.
         # Force the compiled Pillow core to be touched; merely importing
         # PIL/__init__.py is not enough to prove the wheel matches this ABI.
@@ -305,9 +305,9 @@ def prime_known_apworld_dependencies(user_dir: Path) -> list[str]:
     DK64's APWorld currently extracts ``vendor/windows.zip`` to a temporary folder and
     inserts that folder at the front of ``sys.path`` during import.  If the bundled
     Pillow binary was built for another CPython ABI, ``from PIL import Image`` fails
-    with ``cannot import name '_imaging'``.  Darwin solves this without modifying the
-    APWorld: it installs a Pillow wheel matching *the Python that is running Darwin*
-    into a persistent Darwin-owned cache and imports it before DK64 can prepend its
+    with ``cannot import name '_imaging'``.  Farol solves this without modifying the
+    APWorld: it installs a Pillow wheel matching *the Python that is running Farol*
+    into a persistent Farol-owned cache and imports it before DK64 can prepend its
     temporary vendor directory.  Python then reuses the already-loaded compatible PIL.
     """
     notes: list[str] = []
@@ -320,7 +320,7 @@ def prime_known_apworld_dependencies(user_dir: Path) -> list[str]:
         notes.append(f"DK64 Pillow listo ({detail})")
         return notes
 
-    # Rebuild only Darwin's private cache. Never touch the APWorld or Archipelago tree.
+    # Rebuild only Farol's private cache. Never touch the APWorld or Archipelago tree.
     shutil.rmtree(cache_dir, ignore_errors=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -349,21 +349,21 @@ def prime_known_apworld_dependencies(user_dir: Path) -> list[str]:
         )
     except Exception as exc:
         raise RuntimeError(
-            "DK64 necesita una copia compatible de Pillow, pero Darwin no pudo preparar la dependencia: "
+            "DK64 necesita una copia compatible de Pillow, pero Farol no pudo preparar la dependencia: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
 
     if proc.returncode != 0:
         tail = " ".join((proc.stdout or "").split())[-1400:]
         raise RuntimeError(
-            "DK64 necesita Pillow compatible con la versión de Python que ejecuta Darwin. "
+            "DK64 necesita Pillow compatible con la versión de Python que ejecuta Farol. "
             f"La instalación automática de Pillow {_DK64_PILLOW_VERSION} falló. Detalle: {tail}"
         )
 
     ok, detail = _validate_dk64_binary_deps(cache_dir)
     if not ok:
         raise RuntimeError(
-            "Darwin preparó Pillow para DK64, pero no pudo cargar correctamente el módulo compilado `_imaging`. "
+            "Farol preparó Pillow para DK64, pero no pudo cargar correctamente el módulo compilado `_imaging`. "
             f"Python: {sys.version.split()[0]} · detalle: {detail}"
         )
     notes.append(f"DK64 Pillow instalado y precargado ({detail})")
@@ -375,8 +375,8 @@ def protect_archipelago_binary_dependencies(archipelago_dir: Path):
     """Block a custom world from deleting shared Archipelago binary dependencies.
 
     DK64's loader removes PIL/pyxdelta folders from Archipelago's shared ``lib`` before
-    preferring its own vendor ZIP. Darwin preloads only a compatible Pillow; DK64 remains
-    responsible for its vendored pyxdelta and other dependencies. Darwin generations share one bundled AP runtime, so
+    preferring its own vendor ZIP. Farol preloads only a compatible Pillow; DK64 remains
+    responsible for its vendored pyxdelta and other dependencies. Farol generations share one bundled AP runtime, so
     allowing that mutation makes later sessions/restarts unpredictable.  This guard is
     narrowly scoped to those dependency names inside plausible Archipelago lib folders.
     """

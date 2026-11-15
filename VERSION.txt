@@ -1,2 +1,2 @@
-Darwin Archipelago REMAKE 1.5.7
+Farol Archipelago REMAKE 1.6.0
 Base Archipelago: 0.6.8 runtime completo

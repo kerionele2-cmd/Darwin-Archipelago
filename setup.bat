@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Darwin Archipelago REMAKE - Setup
+title Farol Archipelago REMAKE - Setup
 
 echo ============================================
-echo       Darwin Archipelago REMAKE - Setup
+echo       Farol Archipelago REMAKE - Setup
 echo          Python 3.12 de 64 bits
 echo ============================================
 echo.

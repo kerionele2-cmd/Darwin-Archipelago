@@ -124,7 +124,7 @@ def _version(value: str) -> tuple[int, int, int]:
 def _version_text(text: str) -> str:
     match = re.search(r"(?:REMAKE\s+|^)([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)", text)
     if not match:
-        raise UpdateError("No se reconoce la versión instalada de Darwin.")
+        raise UpdateError("No se reconoce la versión instalada de Farol.")
     _version(match[1])
     return match[1]
 
@@ -175,7 +175,7 @@ def _best_result(root: Path, status: str, message: str, **fields) -> dict:
 
 def validate_manifest(raw: dict) -> dict:
     if not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw.get("schema") != 1:
-        raise IncompatibleUpdate("Esta actualización requiere una instalación completa de Darwin.")
+        raise IncompatibleUpdate("Esta actualización requiere una instalación completa de Farol.")
     version = raw.get("version")
     _version(version)
     digest = raw.get("sha256")
@@ -233,7 +233,7 @@ def _git_executable() -> str:
                 return str(candidate)
     raise AuthRequired(
         'No encuentro Git para Windows en este PC. Instálalo desde https://git-scm.com/download/win '
-        'con Git Credential Manager y vuelve a abrir Darwin.'
+        'con Git Credential Manager y vuelve a abrir Farol.'
     )
 
 
@@ -329,7 +329,7 @@ class _GithubRedirect(urllib.request.HTTPRedirectHandler):
 def _request(url: str, credential: dict | None, max_bytes: int) -> bytes:
     media_type = ("application/vnd.github.raw+json" if "/contents/" in urllib.parse.urlsplit(url).path
                   else "application/vnd.github+json")
-    headers = {"User-Agent": "Darwin-Updater/1", "Accept": media_type}
+    headers = {"User-Agent": "Farol-Updater/1", "Accept": media_type}
     if credential and credential.get("password"):
         headers["Authorization"] = "Bearer " + credential["password"]
     request = urllib.request.Request(url, headers=headers)
@@ -359,7 +359,7 @@ def connect_github(root: Path) -> str:
     credential = _git_credential(interactive=True)
     _request(f"https://api.github.com/repos/{REPOSITORY}", credential, 1024 * 1024)
     # Git's normal credential approval stores it through the configured helper
-    # (normally Windows Credential Manager); no token enters Darwin's files.
+    # (normally Windows Credential Manager); no token enters Farol's files.
     value = (f"protocol=https\nhost=github.com\npath={REPOSITORY}.git\n"
              f"username={credential.get('username', 'oauth2')}\npassword={credential['password']}\n\n")
     try:
@@ -444,7 +444,7 @@ def check_and_stage(root: Path, *, interactive_login: bool = False) -> dict:
         except (ValueError, TypeError) as exc:
             raise UpdateError("GitHub devolvió un manifiesto no válido.") from exc
         if _version(manifest["version"]) <= _version(current_version(root)):
-            return {"status": "current", "version": current_version(root), "message": "Darwin está actualizado."}
+            return {"status": "current", "version": current_version(root), "message": "Farol está actualizado."}
         _compatible(root, manifest)
         archive_path = _archive_path(root, manifest)
         _regular(archive_path)
@@ -475,7 +475,7 @@ def check_and_stage(root: Path, *, interactive_login: bool = False) -> dict:
                 temporary.unlink(missing_ok=True)
         _write_json(_cache(root) / "pending.json", manifest)
         return {"status": "ready", "version": manifest["version"], "notes": manifest["notes"],
-                "message": f"Darwin {manifest['version']} está descargado. Se instalará al volver a abrir con el bot apagado."}
+                "message": f"Farol {manifest['version']} está descargado. Se instalará al volver a abrir con el bot apagado."}
     except AuthRequired as exc:
         return {"status": "auth_required", "message": str(exc)}
     except IncompatibleUpdate as exc:
@@ -530,7 +530,7 @@ def _finish_committed(root: Path) -> bool:
             cleaned = True
         except OSError:
             pass
-    _best_result(root, "installed", f"Darwin {version} está instalado.", version=version)
+    _best_result(root, "installed", f"Farol {version} está instalado.", version=version)
     return cleaned
 
 
@@ -581,7 +581,7 @@ def _recover(root: Path) -> str:
         return "restored"
     except (OSError, UpdateError) as exc:
         raise UpdateRecoveryRequired(
-            "No se pudo restaurar la versión anterior. Cierra las otras ventanas de Darwin y vuelve a abrir; tus partidas están conservadas."
+            "No se pudo restaurar la versión anterior. Cierra las otras ventanas de Farol y vuelve a abrir; tus partidas están conservadas."
         ) from exc
 
 
@@ -704,8 +704,8 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
             return True
     except InstallationBusy:
         if has_journal:
-            raise UpdateRecoveryRequired("Otra ventana de Darwin sigue usando una actualización pendiente de recuperación. Ciérrala y vuelve a abrir INICIAR.bat.") from None
-        _best_result(root, "busy", "Cierra las otras ventanas de Darwin y espera a que el bot esté apagado.")
+            raise UpdateRecoveryRequired("Otra ventana de Farol sigue usando una actualización pendiente de recuperación. Ciérrala y vuelve a abrir INICIAR.bat.") from None
+        _best_result(root, "busy", "Cierra las otras ventanas de Farol y espera a que el bot esté apagado.")
         return False
     except UpdateRecoveryRequired as exc:
         _best_result(root, "recovery_required", str(exc))
@@ -724,7 +724,7 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
             if type(code) is int:
                 message += f" Código del sistema: {code}."
             if isinstance(exc, PermissionError):
-                message += " Cierra otras ventanas de Darwin y comprueba que puedas escribir en su carpeta."
+                message += " Cierra otras ventanas de Farol y comprueba que puedas escribir en su carpeta."
         _best_result(root, "error", message)
         return False
 
@@ -732,7 +732,7 @@ def apply_pending(root: Path, automatic: bool = True) -> bool:
 def _show_install_error(message: str) -> None:
     try:
         from tkinter import messagebox
-        messagebox.showerror("Darwin no se actualizó", message)
+        messagebox.showerror("Farol no se actualizó", message)
     except Exception:
         pass
 

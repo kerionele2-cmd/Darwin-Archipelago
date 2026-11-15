@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Darwin Archipelago REMAKE
+title Farol Archipelago REMAKE
 
 if not exist ".venv\Scripts\python.exe" (
   echo No existe .venv. Ejecuta setup.bat primero.
@@ -19,7 +19,7 @@ if not exist "Archipelago\Generate.py" (
   exit /b 1
 )
 
-echo Iniciando Darwin Archipelago REMAKE...
+echo Iniciando Farol Archipelago REMAKE...
 ".venv\Scripts\python.exe" bot.py
 
 echo.

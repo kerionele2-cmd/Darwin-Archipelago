@@ -1,4 +1,4 @@
-"""Crea un ZIP de Darwin listo para pasárselo a un amigo.
+"""Crea un ZIP de Farol listo para pasárselo a un amigo.
 
 Uso (desde la carpeta del bot):
     crear_paquete_amigos.bat                      -> solo el programa (sin token, sin ROMs, sin datos)
@@ -25,13 +25,13 @@ SKIP_PATHS = {".env", "Archipelago/host.yaml", "Archipelago/output", "Archipelag
               "data/status_panel.json", "data/lobby_panel.json"}
 
 README = """\
-DARWIN ARCHIPELAGO - PARA ENCENDERLO EN TU PC
+FAROL ARCHIPELAGO - PARA ENCENDERLO EN TU PC
 =============================================
 
 Reglas de oro
 - Solo UNA persona puede tener el bot encendido a la vez. Si intentas encenderlo y ya hay otro, se niega a
   arrancar y te avisa (y el canal del lobby muestra quién lo tiene encendido).
-- Para apagarlo usa el botón APAGAR de Darwin Panel (o cierra su ventana): el lobby pasa a "APAGADO".
+- Para apagarlo usa el botón APAGAR de Farol Panel (o cierra su ventana): el lobby pasa a "APAGADO".
 - Nunca compartas ni publiques tu .env: tiene el token del bot.
 
 Primera vez (una sola vez por PC)
@@ -48,7 +48,7 @@ Primera vez (una sola vez por PC)
    rutas que indica el dueño.
 
 Cada vez que quieras encenderlo
-- Doble clic en Darwin_Panel.bat: se abre una ventana con el botón ENCENDER (verde) y APAGAR (rojo).
+- Doble clic en INICIAR.bat: se abre una ventana con el botón ENCENDER (verde) y APAGAR (rojo).
   Cuando el indicador diga ENCENDIDO y el canal del lobby muestre 🟢, listo.
 - Para apagarlo: botón APAGAR, o cierra la ventana (te pregunta). En ambos casos el lobby pasa a 🔴.
 - (Alternativa sin ventana: start.bat, como siempre.)
@@ -82,7 +82,7 @@ def skipped(rel: Path, include_data: bool) -> str | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--incluir-datos", action="store_true", help="incluye data/ (sesiones) sin ROMs")
-    ap.add_argument("--salida", default=str(ROOT.parent / "Darwin_para_amigos.zip"))
+    ap.add_argument("--salida", default=str(ROOT.parent / "Farol_para_amigos.zip"))
     args = ap.parse_args()
 
     out = Path(args.salida).resolve()
@@ -98,10 +98,10 @@ def main() -> int:
                 if reason.startswith("ROM"):
                     roms.append(rel.as_posix())
                 continue
-            z.write(path, Path("Darwin_Archipelago") / rel)
+            z.write(path, Path("Farol") / rel)
             count += 1
             total += path.stat().st_size
-        z.writestr("Darwin_Archipelago/LEEME_AMIGOS.txt", README)
+        z.writestr("Farol/LEEME_AMIGOS.txt", README)
 
     print(f"Paquete creado: {out}")
     print(f"  {count} archivos, {total / 1048576:.1f} MB sin comprimir ({out.stat().st_size / 1048576:.1f} MB zip)")

@@ -106,7 +106,7 @@ class OneShotClient:
         command = self._validate(command, "El comando", 1800)
         script = Path(__file__).resolve().with_name("oneshot_text_client.py")
         if not script.is_file() or not (self.config.archipelago_dir / "CommonClient.py").is_file():
-            raise APClientError("Falta el cliente de Archipelago incluido con Darwin.")
+            raise APClientError("Falta el cliente de Archipelago incluido con Farol.")
         cmd = [
             sys.executable, str(script),
             "--archipelago-dir", str(self.config.archipelago_dir),

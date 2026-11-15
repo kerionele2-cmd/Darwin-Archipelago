@@ -25,7 +25,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 PYTHON_VERSION = "3.12"
 ARCHIPELAGO_VERSION = "0.6.8"
-_VERSION = re.compile(r"Darwin Archipelago REMAKE ((?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5}))")
+_VERSION = re.compile(r"(?:Farol|Darwin) Archipelago REMAKE ((?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5}))")
 _SAFE_NAMES = frozenset((*APP_MODULES, "VERSION.txt", ".env.example", "requirements.txt"))
 
 
@@ -62,7 +62,7 @@ def _read_payload(root: Path) -> dict[str, bytes]:
     if (not all(isinstance(name, str) for name in names)
             or len(set(name.casefold() for name in names)) != len(names)
             or set(names) != _SAFE_NAMES):
-        raise ValueError("La lista del actualizador no coincide con los módulos completos de Darwin.")
+        raise ValueError("La lista del actualizador no coincide con los módulos completos de Farol.")
     payload = {}
     for name in sorted(names):
         if Path(name).name != name or ":" in name or "\\" in name:
@@ -87,7 +87,7 @@ def _version(payload: dict[str, bytes]) -> str:
         raise ValueError("VERSION.txt debe contener una versión válida en UTF-8.") from exc
     match = _VERSION.fullmatch(lines[0].strip()) if lines else None
     if not match:
-        raise ValueError("VERSION.txt debe indicar Darwin Archipelago REMAKE y una versión como 1.4.0.")
+        raise ValueError("VERSION.txt debe indicar Farol Archipelago REMAKE y una versión como 1.4.0.")
     runtime = re.search(r"^Base Archipelago:\s*(\d+\.\d+\.\d+)\b", "\n".join(lines), re.MULTILINE)
     if runtime is None or runtime.group(1) != ARCHIPELAGO_VERSION:
         raise ValueError("Esta publicación automática requiere el runtime compatible de Archipelago 0.6.8.")
@@ -95,6 +95,8 @@ def _version(payload: dict[str, bytes]) -> str:
 
 
 def _archive(payload: dict[str, bytes]) -> bytes:
+    # Keep Darwin/ and darwin-bot filenames: deployed 1.x clients validate these.
+    # They are transport identifiers; visible branding is Farol.
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, content in sorted(payload.items()):
@@ -208,7 +210,7 @@ def main() -> None:
     parser.add_argument("--notas", default="", help="Notas breves de esta versión")
     args = parser.parse_args()
     result = publicar(args.origen, args.salida, notas=args.notas)
-    print(f"Actualización preparada: Darwin {result['version']}")
+    print(f"Actualización preparada: Farol {result['version']}")
     print(f"Paquete: {result['package']} ({result['size']} bytes)")
     print(f"SHA-256: {result['sha256']}")
     print("Publica update.json y su paquete juntos; el ZIP manual es actualizaciones_automaticas.zip.")

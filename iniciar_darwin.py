@@ -46,7 +46,7 @@ def preparar_entorno(root: Path) -> None:
             'La primera instalacion necesita Git para descargar dependencias oficiales. '
             'Instalalo desde https://git-scm.com/download/win y vuelve a abrir INICIAR.bat.'
         )
-    print('Preparando Darwin. Esta instalacion solo se realiza la primera vez.', flush=True)
+    print('Preparando Farol. Esta instalacion solo se realiza la primera vez.', flush=True)
     subprocess.run(
         [sys.executable, str(root / 'bootstrap_archipelago.py')],
         cwd=root, check=True, stdin=subprocess.DEVNULL,
@@ -57,8 +57,11 @@ def preparar_entorno(root: Path) -> None:
 
 def _instalacion_origen(source: Path) -> Path:
     source = source.resolve()
-    if not (source / '.env').is_file() and (source / 'Darwin' / '.env').is_file():
-        source /= 'Darwin'
+    if not (source / '.env').is_file():
+        for folder in ('Farol', 'Darwin'):
+            if (source / folder / '.env').is_file():
+                source /= folder
+                break
     if not (source / '.env').is_file() or not (source / 'bot.py').is_file():
         raise ValueError('Selecciona la carpeta anterior que contiene bot.py y la configuracion .env.')
     return source
@@ -209,12 +212,12 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     set_taskbar_identity()
     window = tk.Toplevel(parent) if parent is not None else tk.Tk()
     apply_window_icon(window)
-    window.title('Configuración de Darwin' if force else 'Preparar Darwin')
+    window.title('Configuración de Farol' if force else 'Preparar Farol')
     window.geometry('740x590')
     window.minsize(680, 560)
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill='both', expand=True)
-    ttk.Label(frame, text='Bienvenido a Darwin', font=('Segoe UI', 18, 'bold')).pack(anchor='w')
+    ttk.Label(frame, text='Bienvenido a Farol', font=('Segoe UI', 18, 'bold')).pack(anchor='w')
     ttk.Label(frame, text='Si ya lo usabas, importa la carpeta anterior con el bot apagado.\n'
               'Se copiaran tu configuracion, partidas y permisos; el original se conserva.').pack(anchor='w', pady=10)
     status = tk.StringVar(value='')
@@ -360,7 +363,7 @@ def _update_recovery_pending() -> bool:
     except OSError:
         raise RuntimeError(
             'No se pudo comprobar la recuperación de una actualización. '
-            'No se abrirá Darwin hasta revisar sus archivos.'
+            'No se abrirá Farol hasta revisar sus archivos.'
         ) from None
     return True
 
@@ -374,7 +377,7 @@ def _apply_startup_update(original_args: list[str]) -> None:
             # Never fall through to importing a mixture of program versions.
             raise RuntimeError(
                 'Hay una actualización interrumpida pendiente de recuperación. '
-                'No se abrirá Darwin hasta restaurar los archivos de esa actualización.'
+                'No se abrirá Farol hasta restaurar los archivos de esa actualización.'
             ) from None
         print('No se pudo cargar el actualizador; se abrirá la versión instalada.')
         return
@@ -388,7 +391,7 @@ def _apply_startup_update(original_args: list[str]) -> None:
         if _update_recovery_pending():
             raise RuntimeError(
                 'La recuperación de una actualización interrumpida no pudo completarse. '
-                'No se abrirá Darwin con archivos de distintas versiones.'
+                'No se abrirá Farol con archivos de distintas versiones.'
             ) from None
         # Updates are optional to startup: an unavailable update must never
         # prevent the already installed version from opening. The updater
@@ -446,7 +449,7 @@ def _run_panel() -> int:
 
 def main(argv=None) -> int:
     original_args = list(sys.argv[1:] if argv is None else argv)
-    parser = argparse.ArgumentParser(description='Abrir Darwin desde INICIAR.bat.')
+    parser = argparse.ArgumentParser(description='Abrir Farol desde INICIAR.bat.')
     parser.add_argument('--check', action='store_true', help='Comprobar dependencias sin abrir ni conectar el bot.')
     parser.add_argument('--preparar', action='store_true', help='Preparar dependencias sin abrir el panel.')
     parser.add_argument('--panel', action='store_true', help=argparse.SUPPRESS)
@@ -463,7 +466,7 @@ def main(argv=None) -> int:
         return 0
     if args.check:
         ready = entorno_disponible(ROOT)
-        print('Entorno de Darwin disponible.' if ready else 'Falta preparar el entorno de Darwin.')
+        print('Entorno de Farol disponible.' if ready else 'Falta preparar el entorno de Farol.')
         return 0 if ready else 1
     if args.preparar:
         preparar_entorno(ROOT)
@@ -487,10 +490,10 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        message = 'No se pudo abrir Darwin. ' + str(exc)
+        message = 'No se pudo abrir Farol. ' + str(exc)
         if '--panel' in sys.argv:
             import tkinter.messagebox
-            tkinter.messagebox.showerror('Darwin', message)
+            tkinter.messagebox.showerror('Farol', message)
         else:
             print(message)
         raise SystemExit(1)

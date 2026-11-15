@@ -18,7 +18,7 @@ class InstallationImportTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='darwin-import-test-')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.source, self.target = self.root / 'old bot', self.root / 'new' / 'Darwin'
+        self.source, self.target = self.root / 'old bot', self.root / 'new' / 'Farol'
         self.source.mkdir()
         self.target.mkdir(parents=True)
         (self.source / 'bot.py').write_text('# previous installation')
@@ -180,7 +180,7 @@ class InstallationImportTests(unittest.TestCase):
     def test_organized_outer_folder_is_accepted(self):
         outer = self.root / 'organized'
         outer.mkdir()
-        moved = outer / 'Darwin'
+        moved = outer / 'Farol'
         self.source.rename(moved)
         report = startup.importar_instalacion(outer, self.target)
         self.assertEqual(report['sesiones'], 1)

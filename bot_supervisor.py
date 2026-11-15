@@ -76,7 +76,7 @@ def release_owned_status(data_dir: Path, instance_id: str) -> None:
             expected_instance=instance_id,
             timeout=2.0,
         )
-        notice(f"Darwin detenido: {result}.")
+        notice(f"Farol detenido: {result}.")
     except (OSError, ValueError):
         pass  # the local bot is already stopped, even when Discord is unreachable
 
@@ -99,11 +99,11 @@ def _require_complete_installation(root: Path) -> None:
     except OSError:
         raise RuntimeError(
             "No se pudo comprobar una actualización pendiente. "
-            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
         ) from None
     raise RuntimeError(
         "Hay una actualización interrumpida. "
-        "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+        "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
     )
 
 
@@ -148,7 +148,7 @@ def _supervise(root: Path, owner_stream, grace_seconds: float) -> int:
         deadline = None
         while child.poll() is None:
             if owner_ended.is_set() and deadline is None:
-                notice("El panel se cerró; apagando Darwin y sus tareas.")
+                notice("El panel se cerró; apagando Farol y sus tareas.")
                 requested_stop = True
                 deadline = time.monotonic() + grace_seconds
                 try:
@@ -215,6 +215,6 @@ if __name__ == "__main__":
         code = (run_managed_child(args.root) if args.child
                 else supervise(args.root, grace_seconds=args.grace_seconds))
     except Exception as exc:
-        notice(f"No se pudo proteger/iniciar Darwin: {exc}")
+        notice(f"No se pudo proteger/iniciar Farol: {exc}")
         code = 1
     raise SystemExit(code)

@@ -189,7 +189,7 @@ class ArchipelagoWebHost:
         """Re-lee la página pública de la sala y actualiza la dirección guardada si cambió.
 
         Cuando una sala de archipelago.gg se detiene por inactividad y vuelve a arrancar, el
-        servidor recibe OTRO puerto. Antes Darwin guardaba la dirección una sola vez al crear la
+        servidor recibe OTRO puerto. Antes Farol guardaba la dirección una sola vez al crear la
         sala y seguía mostrando el puerto viejo para siempre.
 
         Devuelve ``(sala, cambió, dirección_anterior)``. Los errores de red no se propagan: un

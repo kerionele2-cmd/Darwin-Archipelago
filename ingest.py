@@ -162,7 +162,7 @@ def _validate_zip_safety(zf: zipfile.ZipFile, *, max_uncompressed: int, max_file
         if mode == stat.S_IFLNK:
             raise IngestError("El archivo contiene enlaces simbólicos y fue rechazado por seguridad.")
         if info.flag_bits & 0x1:
-            raise IngestError("El archivo contiene entradas cifradas que Darwin no puede validar.")
+            raise IngestError("El archivo contiene entradas cifradas que Farol no puede validar.")
         total += int(info.file_size)
         if total > max_uncompressed:
             raise IngestError(
@@ -180,7 +180,7 @@ def inspect_apworld(
 ) -> APWorldInfo:
     """Inspect an APWorld without rewriting its contents.
 
-    Darwin deliberately does not enforce every APWorld packaging rule itself.
+    Farol deliberately does not enforce every APWorld packaging rule itself.
     Archipelago 0.6.8 is the final authority during preflight/generation. We only
     enforce archive safety and gather metadata/staging hints.
     """
@@ -228,7 +228,7 @@ def inspect_apworld(
         package_root = manifest_root or filename_root or (roots[0] if len(roots) == 1 else None)
         if not package_root:
             warnings.append(
-                "No pude deducir con seguridad la carpeta principal del world; Darwin conservará el paquete y dejará que Archipelago 0.6.8 lo valide."
+                "No pude deducir con seguridad la carpeta principal del world; Farol conservará el paquete y dejará que Archipelago 0.6.8 lo valide."
             )
         elif package_root.lower() != package_root:
             warnings.append(
@@ -351,7 +351,7 @@ async def _github_release_assets(
 
     Release pages increasingly lazy-load the assets section, so parsing the HTML
     alone is unreliable. The API is used only for public metadata and the final
-    asset still goes through Darwin's redirect-by-redirect public-host checks.
+    asset still goes through Farol's redirect-by-redirect public-host checks.
     """
     parsed = _github_repo_parts(page_url)
     if parsed is None:
@@ -394,7 +394,7 @@ async def _github_release_assets(
             zips.append(url)
     # Always prefer already-built .apworlds. A custom release ZIP is only a
     # fallback and inspect_apworld will accept it only if it contains exactly one
-    # built .apworld. Darwin never builds a GitHub source ZIP into a world.
+    # built .apworld. Farol never builds a GitHub source ZIP into a world.
     return apworlds or zips
 
 def _github_release_candidates(html_text: str, base_url: str) -> list[str]:
@@ -411,7 +411,7 @@ async def download_file(url: str, *, max_bytes: int, kind: str, selector: str | 
     # total=120 cortaba APWorlds grandes (hasta 512 MB) en conexiones normales; sock_read sigue
     # protegiendo contra descargas colgadas.
     timeout = aiohttp.ClientTimeout(total=1800, connect=20, sock_read=60)
-    headers = {"User-Agent": "Darwin-Archipelago-Remake/1.0"}
+    headers = {"User-Agent": "Farol-Archipelago-Remake/1.0"}
     async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
         body, final_url, ctype = await _fetch(session, url, max_bytes=max_bytes, accept_html=(kind == "apworld"))
         is_html = ctype == "text/html" or body[:200].lstrip().lower().startswith((b"<!doctype html", b"<html"))

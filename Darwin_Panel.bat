@@ -6,5 +6,5 @@ if not exist ".venv\Scripts\pythonw.exe" (
   pause
   exit /b 1
 )
-rem pythonw = sin ventana de consola; la ventana de Darwin Panel es la unica que se ve.
+rem pythonw = sin ventana de consola; la ventana de Farol Panel es la unica que se ve.
 start "" ".venv\Scripts\pythonw.exe" darwin_panel.py

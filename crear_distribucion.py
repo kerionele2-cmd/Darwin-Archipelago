@@ -15,7 +15,7 @@ from runtime_common import REQUIRED_ARCHIPELAGO_RUNTIME_FILES
 
 
 ROOT = Path(__file__).resolve().parent
-APP_DIRECTORY = "Darwin"
+APP_DIRECTORY = "Farol"
 LAUNCHER = "INICIAR.bat"
 APP_MODULES = (
     "windows_host.py",
@@ -146,12 +146,12 @@ def empaquetar(source_root: Path | str, output_path: Path | str) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origen", type=Path, default=ROOT)
-    parser.add_argument("--salida", type=Path, default=ROOT / "actualizaciones" / "Darwin_organizado.zip")
+    parser.add_argument("--salida", type=Path, default=ROOT / "actualizaciones" / "Farol_organizado.zip")
     args = parser.parse_args()
     result = empaquetar(args.origen, args.salida)
     print(f"Distribucion preparada: {result}")
     print(f"Tamano del ZIP: {result.stat().st_size / 1048576:.1f} MiB")
-    print("Contenido visible: INICIAR.bat y carpeta Darwin.")
+    print("Contenido visible: INICIAR.bat y carpeta Farol.")
     print("No incluye credenciales, sesiones, ROMs ni entornos virtuales.")
 
 

@@ -169,7 +169,7 @@ async def main() -> int:
     except Exception:
         pass
 
-    # Darwin Archipelago's optional joke reward uses a short-lived real player
+    # Farol Archipelago's optional joke reward uses a short-lived real player
     # connection. Scout the selected location first so the Discord message can
     # name the exact item/recipient, then send a legitimate LocationChecks packet
     # and wait for the server's RoomUpdate confirmation before reporting success.

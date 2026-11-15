@@ -78,7 +78,7 @@ def run_with_diagnostics(action=None, *, interval: float = 120.0) -> int:
     print(f"DARWIN_INFO:python_optimize={sys.flags.optimize}", flush=True)
     stopped = threading.Event()
     worker = threading.Thread(target=_diagnostic_loop, args=(stopped, interval),
-                              name="DarwinGenerationDiagnostics", daemon=True)
+                              name="FarolGenerationDiagnostics", daemon=True)
     started = False
     try:
         try:
@@ -111,11 +111,11 @@ def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str
 
     ``configure_runtime`` changes the working directory to Archipelago/.  DK64's
     APWorld checks for ``dk64.z64`` relative to that working directory before it
-    falls back to an interactive file picker. Older Darwin builds copied the ROM
+    falls back to an interactive file picker. Older Farol builds copied the ROM
     only beside the bot, so DK64 could silently wait on a hidden Windows dialog.
 
-    Darwin now scans ``data/imports`` for the exact legal vanilla US big-endian
-    dump (CRC32 D44B4FC6) and copies it to both Darwin's root and Archipelago's
+    Farol now scans ``data/imports`` for the exact legal vanilla US big-endian
+    dump (CRC32 D44B4FC6) and copies it to both Farol's root and Archipelago's
     runtime root. This keeps generation non-interactive and deterministic.
     """
     if not any(str(name).casefold() == "dk64" for name in override_worlds):
@@ -136,7 +136,7 @@ def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str
             print(f"DARWIN_INFO:dk64_rom_target_invalid crc={crc} path={target}", flush=True)
 
     # Accept any sensible filename in data/imports; the user does not need to
-    # rename a legally obtained ROM just for Darwin. CRC decides, not filename.
+    # rename a legally obtained ROM just for Farol. CRC decides, not filename.
     if valid_source is None and imports_dir.is_dir():
         candidates = []
         preferred = imports_dir / "dk64.z64"
@@ -222,10 +222,10 @@ def _prepare_oot_rom(ap_dir: Path, user_dir: Path, project_dir: Path, players_di
     """Make the legal OoT v1.0 base ROM available to core OoT generation.
 
     Archipelago's core OoT world uses a UserFilePath whose default/copy target is
-    `The Legend of Zelda - Ocarina of Time.z64`. In Darwin, `Utils.user_path` is
+    `The Legend of Zelda - Ocarina of Time.z64`. In Farol, `Utils.user_path` is
     redirected to the per-session runtime/user directory, so a normal desktop
     host.yaml ROM setting is not automatically visible there. Without a ROM,
-    Archipelago opens a file picker; Darwin intentionally blocks hidden pickers.
+    Archipelago opens a file picker; Farol intentionally blocks hidden pickers.
 
     Scan data/imports for a user-provided legal ROM, validate it against the MD5
     hashes accepted by core OoT, and mirror it into the paths Archipelago resolves.
@@ -284,7 +284,7 @@ def _prepare_oot_rom(ap_dir: Path, user_dir: Path, project_dir: Path, players_di
         raise RuntimeError(
             "Ocarina of Time necesita su ROM base v1.0 para generar. Coloca tu copia legal "
             "dentro de data/imports/ (puede llamarse oot.z64, Ocarina of Time.z64 u otro nombre). "
-            "Darwin la identifica por MD5 y no abre selectores de archivo ocultos."
+            "Farol la identifica por MD5 y no abre selectores de archivo ocultos."
         )
 
     for target in targets:

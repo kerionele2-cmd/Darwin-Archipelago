@@ -341,7 +341,7 @@ class SessionStore:
         data = self.load(key)
         raw = data["players"].get(str(player_id))
         if not isinstance(raw, dict):
-            raise StateError("No encuentro ese jugador de Darwin.")
+            raise StateError("No encuentro ese jugador de Farol.")
         uid = int(user_id)
         for other_id, other in data["players"].items():
             if other_id == str(player_id) or not isinstance(other, dict):
@@ -717,7 +717,7 @@ class SessionStore:
             raise StateError(f"No encuentro `{filename}`.")
         normalized = str(player_id).strip() if player_id else None
         if normalized and not isinstance(data["players"].get(normalized), dict):
-            raise StateError("No encuentro ese jugador de Darwin.")
+            raise StateError("No encuentro ese jugador de Farol.")
         meta["owner_id"] = normalized
         if kind == "yaml":
             self._rebuild_slot_owners(data)
@@ -1006,7 +1006,7 @@ class SessionStore:
         return False
 
     def source_attachment_ids(self, key: str) -> set[int]:
-        """Attachment IDs already copied into Darwin's local session storage."""
+        """Attachment IDs already copied into Farol's local session storage."""
         result: set[int] = set()
         data = self.load(key)
         for bucket in ("yamls", "apworlds"):

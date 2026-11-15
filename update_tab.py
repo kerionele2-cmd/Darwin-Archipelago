@@ -32,7 +32,7 @@ def _connect_worker(project: Path, results: queue.Queue) -> None:
         result = {"status": "auth_required", "message": str(exc)}
     except Exception:
         result = {"status": "auth_required", "message": (
-            "No se pudo completar la conexión con GitHub. Cierra y vuelve a abrir Darwin "
+            "No se pudo completar la conexión con GitHub. Cierra y vuelve a abrir Farol "
             "e inténtalo otra vez."
         )}
     results.put(("connect", result))
@@ -51,7 +51,7 @@ class UpdatesTab:
 
         frame = ttk.Frame(parent, padding=18)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Actualizaciones de Darwin", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(frame, text="Actualizaciones de Farol", font=("Segoe UI", 16, "bold")).pack(anchor="w")
         try:
             version = actualizador.current_version(project)
             automatic = actualizador.preferences(project).get("automatic", True)
@@ -59,7 +59,7 @@ class UpdatesTab:
             pending = actualizador.pending_info(project)
         except Exception:
             version, automatic, pending = "desconocida", False, None
-            result = {"message": "No se pudieron preparar las actualizaciones en esta carpeta. Puedes seguir usando Darwin."}
+            result = {"message": "No se pudieron preparar las actualizaciones en esta carpeta. Puedes seguir usando Farol."}
         self.installed = StringVar(value=f"Versión instalada: {version}")
         ttk.Label(frame, textvariable=self.installed).pack(anchor="w", pady=(12, 8))
         self.installation_issue = result.get("status") in {"error", "busy", "rolled_back", "recovery_required", "incompatible"}
@@ -78,7 +78,7 @@ class UpdatesTab:
         ).pack(anchor="w", pady=(0, 8))
         ttk.Label(
             frame,
-            text="Se instalan al volver a abrir Darwin, con el bot apagado. "
+            text="Se instalan al volver a abrir Farol, con el bot apagado. "
                  "Las partidas en curso continúan hasta que tú apagues el bot. "
                  "Tus sesiones, archivos, permisos y configuración se conservan.",
             wraplength=700,
@@ -100,7 +100,7 @@ class UpdatesTab:
         ttk.Label(
             frame,
             text="El repositorio es privado. Conecta GitHub una vez y completa el inicio "
-                 "de sesión en el navegador si Git lo solicita. Darwin utiliza el acceso "
+                 "de sesión en el navegador si Git lo solicita. Farol utiliza el acceso "
                  "guardado por Git en este PC.",
             wraplength=700,
         ).pack(anchor="w", pady=(10, 0))

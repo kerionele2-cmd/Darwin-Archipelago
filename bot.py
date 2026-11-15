@@ -35,12 +35,12 @@ if __name__ == "__main__" and not os.environ.get("DARWIN_MANAGED_INSTANCE_ID"):
     except OSError:
         raise RuntimeError(
             "No se pudo comprobar una actualización pendiente. "
-            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
         ) from None
     else:
         raise RuntimeError(
             "Hay una actualización interrumpida. "
-            "Abre INICIAR.bat para recuperar la instalación antes de encender Darwin."
+            "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
         )
 
 import discord
@@ -71,7 +71,7 @@ from session_actions import claim_actions, finish_action
 
 
 ROOT = Path(__file__).resolve().parent
-# Keep all relative paths (especially data/) anchored to the Darwin folder.
+# Keep all relative paths (especially data/) anchored to the Farol folder.
 # This prevents a service/terminal restart from accidentally opening a different
 # empty data directory just because the process started from another cwd.
 os.chdir(ROOT)
@@ -83,12 +83,12 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-log = logging.getLogger("darwin-remake")
+log = logging.getLogger("farol")
 try:
-    log.info("Versión de Darwin: %s", (ROOT / "VERSION.txt").read_text(encoding="utf-8").splitlines()[0])
+    log.info("Versión de Farol: %s", (ROOT / "VERSION.txt").read_text(encoding="utf-8").splitlines()[0])
 except (OSError, UnicodeError, IndexError):
-    log.info("Versión de Darwin: sin archivo VERSION.txt válido")
-log.info("Administrador de Darwin: %s", config.discord_admin_user_id or "sin configurar")
+    log.info("Versión de Farol: sin archivo VERSION.txt válido")
+log.info("Administrador de Farol: %s", config.discord_admin_user_id or "sin configurar")
 
 # Attachments are Message Content data in Discord. This intent is ALWAYS enabled;
 # it is not tied to any text-relay feature (the remake has no persistent text relay).
@@ -151,7 +151,7 @@ def require_thread(interaction: discord.Interaction) -> tuple[discord.Thread, st
     if key in _cleaning_sessions:
         raise StateError("La sesión se está limpiando.")
     if not store.exists(key):
-        raise StateError("Este hilo no está registrado como partida de Darwin Archipelago.")
+        raise StateError("Este hilo no está registrado como partida de Farol Archipelago.")
     return interaction.channel, key
 
 
@@ -181,7 +181,7 @@ def require_organizer(key: str, user_id: int) -> None:
             if config.discord_admin_user_id is None else f"Tu ID de Discord: `{user_id}`."
         )
         raise StateError(
-            "Solo el organizador de esta partida o el administrador de Darwin puede hacer eso. " + detail
+            "Solo el organizador de esta partida o el administrador de Farol puede hacer eso. " + detail
         )
 
 
@@ -407,7 +407,7 @@ def event_embed(event: dict[str, Any], *, key: str | None = None) -> discord.Emb
     count = f"{len(participants)} / {capacity}" if capacity is not None else str(len(participants))
     embed = discord.Embed(
         title=f"🎲 {event['name']}",
-        description="Partida organizada con **Darwin Archipelago**. Pulsa **Participar** para apuntarte y entrar al hilo.",
+        description="Partida organizada con **Farol Archipelago**. Pulsa **Participar** para apuntarte y entrar al hilo.",
         color=discord.Color.blurple(),
     )
     # This is the original message that created the thread. Keep progress and
@@ -466,9 +466,9 @@ def session_embed(key: str) -> discord.Embed:
     embed = discord.Embed(
         title=f"🧬 {event.get('name', 'Archipelago')} · preparación",
         description=(
-            "Adjunta o reenvía `.yaml` y `.apworld` en este hilo. Darwin los detecta automáticamente. "
+            "Adjunta o reenvía `.yaml` y `.apworld` en este hilo. Farol los detecta automáticamente. "
             "Los archivos reenviados quedan **sin asignar** para que indiques a qué jugador pertenecen. "
-            "Si borras el mensaje de un YAML o APWorld de este hilo, Darwin también lo quita de la sesión.\n"
+            "Si borras el mensaje de un YAML o APWorld de este hilo, Farol también lo quita de la sesión.\n"
             "Para archivos grandes usa `/seed import-url`, `/apworld import-url` o `data/imports/` con `import-local`."
         ),
         color=discord.Color.orange(),
@@ -478,7 +478,7 @@ def session_embed(key: str) -> discord.Embed:
     archive = store.generated_archive(key)
     if archive:
         embed.add_field(name="💾 Seed local", value=f"`{archive.name}` generada. Usa `/seed host` si la subida automática falló.", inline=False)
-    embed.set_footer(text="Darwin no repara APWorlds/YAMLs: Archipelago 0.6.8 valida y genera con los archivos suministrados")
+    embed.set_footer(text="Farol no repara APWorlds/YAMLs: Archipelago 0.6.8 valida y genera con los archivos suministrados")
     return embed
 
 
@@ -663,7 +663,7 @@ async def pin_session_panel(message: discord.Message) -> None:
             if channel_id not in _pin_warning_channels:
                 _pin_warning_channels.add(channel_id)
                 log.warning(
-                    "No pude fijar el panel: falta el permiso «Fijar mensajes» para Darwin "
+                    "No pude fijar el panel: falta el permiso «Fijar mensajes» para Farol "
                     "en el canal del hilo. Actívalo en los permisos del canal padre."
                 )
             return
@@ -677,7 +677,7 @@ async def pin_session_panel(message: discord.Message) -> None:
         if time.monotonic() < _pin_retry_after.get(key, 0.0):
             return
         try:
-            await message.pin(reason="Progreso y sala de Darwin Archipelago")
+            await message.pin(reason="Progreso y sala de Farol Archipelago")
         except discord.Forbidden as exc:
             _pin_retry_after[key] = time.monotonic() + _PIN_RETRY_SECONDS
             log.warning(
@@ -809,7 +809,7 @@ async def prepare_hosted_room(thread: discord.Thread, key: str, room) -> None:
     try:
         message = await thread.send(
             "⏳ **La sala fue creada y está esperando un puerto.** "
-            "Darwin avisará aquí cuando esté lista para jugar.\n"
+            "Farol avisará aquí cuando esté lista para jugar.\n"
             f"[Abrir sala oficial]({room.room_url})",
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -970,7 +970,7 @@ class EventParticipationView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         try:
             if not store.exists(key) or store.is_deleted(key) or key in _cleaning_sessions:
-                raise StateError("Esta partida ya no se gestiona desde Darwin.")
+                raise StateError("Esta partida ya no se gestiona desde Farol.")
             if webhost.load_room(key):
                 raise StateError("La sala ya fue generada; la lista de participantes está cerrada para esta seed.")
             added = await store.add_participant(key, interaction.user.id)
@@ -1000,7 +1000,7 @@ class EventParticipationView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         try:
             if not store.exists(key) or store.is_deleted(key) or key in _cleaning_sessions:
-                raise StateError("Esta partida ya no se gestiona desde Darwin.")
+                raise StateError("Esta partida ya no se gestiona desde Farol.")
             if webhost.load_room(key):
                 raise StateError("La sala ya fue generada. Un slot no puede quitarse de una seed ya creada.")
             removed = await store.remove_participant(key, interaction.user.id)
@@ -1603,7 +1603,7 @@ class StopGenerationConfirmView(discord.ui.View):
             for child in self.children:
                 child.disabled = True
             await interaction.response.edit_message(
-                content="⏹️ **Cancelando la generación…** Darwin está cerrando el proceso de Archipelago.",
+                content="⏹️ **Cancelando la generación…** Farol está cerrando el proceso de Archipelago.",
                 view=self,
             )
         else:
@@ -1660,7 +1660,7 @@ class ProgressController:
         self.task = asyncio.create_task(self._worker())
 
     async def set(self, percent: int, label: str):
-        # El porcentaje representa fases reales de Darwin/Archipelago. No lo
+        # El porcentaje representa fases reales de Farol/Archipelago. No lo
         # infles de forma artificial: en multis grandes una fase puede durar
         # horas y mostrar 92% cuando Generate.py sigue en la fase principal es
         # engañoso.
@@ -1789,7 +1789,7 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
             log.warning("Hint catalog unavailable for %s: %s", key, result.hint_catalog_error)
             try:
                 await thread.send(
-                    "⚠️ La seed es válida, pero Darwin no pudo preparar el catálogo de `/hint`. "
+                    "⚠️ La seed es válida, pero Farol no pudo preparar el catálogo de `/hint`. "
                     "La generación no se descartó; `/hint` volverá a intentar construirlo cuando se use."
                 )
             except discord.HTTPException:
@@ -1798,7 +1798,7 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
             await announce_room_ready(thread, key)
             if interaction:
                 text = (f"✅ Generación completa en {result.elapsed_seconds:.1f}s · {result.attempts} intento(s)."
-                        if room.address else "⏳ Seed generada y sala creada; esperando un puerto. Darwin avisará cuando esté lista.")
+                        if room.address else "⏳ Seed generada y sala creada; esperando un puerto. Farol avisará cuando esté lista.")
                 try:
                     await interaction.followup.send(text, ephemeral=True)
                 except discord.HTTPException:
@@ -2091,7 +2091,7 @@ async def seed_stop(interaction: discord.Interaction):
         stopped = await engine.cancel(key)
         if stopped:
             await interaction.followup.send(
-                "⏹️ Cancelación solicitada. Darwin está cerrando el proceso de Archipelago; tus YAML/APWorld no se borrarán.",
+                "⏹️ Cancelación solicitada. Farol está cerrando el proceso de Archipelago; tus YAML/APWorld no se borrarán.",
                 ephemeral=True,
             )
         else:
@@ -2363,7 +2363,7 @@ class ReleaseConfirmView(discord.ui.View):
             # Release must be executed from the server console.  Connecting as the
             # target slot and sending !release obeys release_mode and therefore
             # fails for non-goal players when the room uses goal/auto permissions.
-            # Darwin owns the WebHost room, so use the owner-only console instead.
+            # Farol owns the WebHost room, so use the owner-only console instead.
             if any(ch in self.slot for ch in ("\n", "\r", "\x00")):
                 raise StateError("El nombre del slot no es válido para release.")
             pending_key=(self.key,self.slot.casefold())
@@ -2560,7 +2560,7 @@ async def _panel_action_thread(key: str) -> discord.Thread | None:
 
 
 async def _remove_previous_room_notices(thread: discord.Thread, key: str, room, ui: dict) -> bool:
-    """Remove Darwin's room messages, keeping uploads and the reusable panel.
+    """Remove Farol's room messages, keeping uploads and the reusable panel.
 
     History also finds notices sent by old versions before message IDs were
     recorded. Matching is restricted to this bot and this session's old URLs.
@@ -2605,7 +2605,8 @@ async def _remove_previous_room_notices(thread: discord.Thread, key: str, room, 
             activity = (room is not None and discord.utils.snowflake_time(message.id).timestamp() >= room.created_at
                         and str(message.content or "").startswith((
                             "🎯 ", "🏖️ ", "💡 ", "🔁 **La sala cambió de dirección.",
-                            "⚠️ La seed es válida, pero Darwin no pudo preparar", "⚠️ La sala está lista, pero",
+                            "⚠️ La seed es válida, pero Darwin no pudo preparar",
+                            "⚠️ La seed es válida, pero Farol no pudo preparar", "⚠️ La sala está lista, pero",
                         )))
             if message.id in known or diagnostic or activity or any(pattern.search(payload) for pattern in patterns):
                 await remove(message)
@@ -2665,7 +2666,7 @@ async def reset_session_to_preparation(key: str) -> str:
                     # Older panels can have connection details or a seed ZIP in
                     # their content/attachments as well as their old embed.
                     if thread.archived is True:
-                        await thread.edit(archived=False, locked=False, reason="Partida devuelta a preparación desde Darwin Panel")
+                        await thread.edit(archived=False, locked=False, reason="Partida devuelta a preparación desde Farol Panel")
                     message_id = ui.get("panel_message_id")
                     if message_id:
                         try:
@@ -2710,8 +2711,8 @@ async def apply_panel_action(request: dict) -> str:
                 if message_id:
                     try:
                         await thread.get_partial_message(int(message_id)).edit(
-                            embed=discord.Embed(title="🗑️ Sesión eliminada de Darwin", description=
-                                "El hilo y la sala alojada se conservan. Darwin ya no gestiona esta partida."),
+                            embed=discord.Embed(title="🗑️ Sesión eliminada de Farol", description=
+                                "El hilo y la sala alojada se conservan. Farol ya no gestiona esta partida."),
                             view=None, allowed_mentions=discord.AllowedMentions.none(),
                         )
                     except (discord.HTTPException, TypeError, ValueError):
@@ -2724,7 +2725,7 @@ async def apply_panel_action(request: dict) -> str:
                         await parent.get_partial_message(int(message_id)).edit(view=None)
             except (discord.HTTPException, TypeError, ValueError):
                 log.warning("No pude retirar los botones de participación de %s", key)
-        return "Sesión eliminada de Darwin. El hilo de Discord y la sala de Archipelago se conservan."
+        return "Sesión eliminada de Farol. El hilo de Discord y la sala de Archipelago se conservan."
     if request["action"] != "remove_input":
         raise StateError("La acción no está disponible.")
     if engine.is_generating(key) or key in _generation_starting:
@@ -3301,7 +3302,7 @@ async def _process_message_attachments(
     refresh: bool = True,
     remember_scan: bool = True,
 ) -> int:
-    """Copy supported attachments into Darwin's own persistent session storage.
+    """Copy supported attachments into Farol's own persistent session storage.
 
     This function is also used during startup history recovery. Silent mode only
     suppresses text notices; accepted inputs still receive their missing ✅.
@@ -3464,7 +3465,7 @@ async def on_raw_bulk_message_delete(payload:discord.RawBulkMessageDeleteEvent):
 @bot.event
 async def on_raw_message_edit(payload:discord.RawMessageUpdateEvent):
     # Discord can drop forwarded snapshots when the original message disappears.
-    # Do not interpret that as a request to remove Darwin's stored YAML/APWorld.
+    # Do not interpret that as a request to remove Farol's stored YAML/APWorld.
     return
 
 
@@ -3492,7 +3493,7 @@ async def recover_session_history(
 async def _recover_session_history(
     thread: discord.Thread, key: str, *, full_scan: bool, strict: bool,
 ) -> int:
-    """Recover attachment messages that Darwin may have missed while it was offline.
+    """Recover attachment messages that Farol may have missed while it was offline.
 
     Full scans also recover holes before the live cursor. Known attachments are
     verified from local metadata, without downloading their APWorld bytes again.
@@ -3526,7 +3527,7 @@ async def _recover_session_history(
         _attachment_feedback_warning(key, "revisar el historial de archivos", exc)
         if strict:
             if isinstance(exc, discord.Forbidden):
-                raise StateError("Discord no permite leer el historial del hilo. Activa «Ver canal» y «Leer el historial de mensajes» para Darwin y vuelve a revisar los archivos.") from exc
+                raise StateError("Discord no permite leer el historial del hilo. Activa «Ver canal» y «Leer el historial de mensajes» para Farol y vuelve a revisar los archivos.") from exc
             raise StateError("Discord no pudo completar la revisión del historial. Los archivos guardados se conservan; vuelve a intentarlo en unos segundos.") from exc
 
     if last_seen_id > after_id:
@@ -3569,7 +3570,7 @@ async def seed_sync(interaction: discord.Interaction):
 async def restore_active_sessions():
     # Restore every open Archi, including sessions that have NOT generated a room yet.
     # Previously those sessions were skipped on restart, so attachments posted while
-    # Darwin was offline were never ingested.
+    # Farol was offline were never ingested.
     await bot.wait_until_ready()
     for key in store.list_keys():
         try:
@@ -3631,7 +3632,7 @@ async def ensure_lobby_panel():
             if bot.user and old.author.id==bot.user.id and old.embeds and (old.embeds[0].title or "").startswith("🎲 Crear una partida"):
                 state_path.write_text(json.dumps({"message_id":old.id}),encoding="utf-8");return
     except discord.HTTPException:pass
-    embed=discord.Embed(title="🎲 Crear una partida de Archipelago",description="Pulsa el botón para elegir fecha, hora, duración y cupos. Darwin creará la tarjeta pública y el hilo.",color=discord.Color.blurple())
+    embed=discord.Embed(title="🎲 Crear una partida de Archipelago",description="Pulsa el botón para elegir fecha, hora, duración y cupos. Farol creará la tarjeta pública y el hilo.",color=discord.Color.blurple())
     msg=await channel.send(embed=embed,view=CreateArchipelagoView())
     state_path.write_text(json.dumps({"message_id":msg.id}),encoding="utf-8")
 
@@ -3677,7 +3678,7 @@ async def claim_status_panel() -> bool:
             last=(msg.edited_at or msg.created_at).timestamp()
             if foreign_instance_alive(emb.title if emb else None,emb.footer.text if emb else None,last,time.time(),status_panel.instance_id):
                 _status_conflict=True
-                log.error("Ya hay otra copia de Darwin encendida (última señal hace %ss). No se inicia esta.",int(time.time()-last))
+                log.error("Ya hay otra copia de Farol encendida (última señal hace %ss). No se inicia esta.",int(time.time()-last))
                 return False
         embed=discord.Embed.from_dict(online_embed(status_panel.operator,status_panel.instance_id,time.time()))
         if msg is None: msg=await channel.send(embed=embed)
@@ -3690,14 +3691,14 @@ async def claim_status_panel() -> bool:
 
 
 async def stop_watcher():
-    """Darwin Panel pide apagar creando data/stop.request: el bot se cierra con calma (y avisa 'apagado')."""
+    """Farol Panel pide apagar creando data/stop.request: el bot se cierra con calma (y avisa 'apagado')."""
     flag=config.data_dir/"stop.request"
     while True:
         await asyncio.sleep(2)
         try:
             if flag.exists():
                 flag.unlink(missing_ok=True)
-                log.info("Apagado solicitado desde Darwin Panel.")
+                log.info("Apagado solicitado desde Farol Panel.")
                 await bot.close();return
         except OSError:pass
 
@@ -3745,7 +3746,7 @@ async def on_ready():
         _ready_once=True
         if not await claim_status_panel():
             await bot.close(); return
-        log.info("Darwin listo (panel de estado %s). Arranque: %.1f s.",
+        log.info("Farol listo (panel de estado %s). Arranque: %.1f s.",
                  "activo" if status_panel.armed else "desactivado", time.perf_counter() - _BOOT_STARTED)
         asyncio.create_task(session_maintenance(), name="session-maintenance")
         asyncio.create_task(panel_action_watcher(), name="panel-actions")
@@ -3827,13 +3828,13 @@ if __name__=="__main__":
     if missing_runtime:
         shown = "\n".join(f"- {rel}" for rel in missing_runtime[:12])
         raise SystemExit(
-            "La copia de Archipelago 0.6.8 está incompleta y Darwin no va a intentar generar con ella.\n"
+            "La copia de Archipelago 0.6.8 está incompleta y Farol no va a intentar generar con ella.\n"
             + shown
             + "\nVuelve a extraer el REMAKE completo y ejecuta setup.bat."
         )
     bot.run(config.discord_token,log_handler=None)
     if _status_conflict:
-        print("\n" + "=" * 60 + "\n  DARWIN YA ESTÁ ENCENDIDO EN OTRO PC (o se apagó hace <3 min).\n"
+        print("\n" + "=" * 60 + "\n  FAROL YA ESTÁ ENCENDIDO EN OTRO PC (o se apagó hace <3 min).\n"
               "  Cierra la otra copia y espera unos segundos, o espera 3 minutos si se cayó.\n"
               "  Si estás seguro de que no hay otra, arranca con la variable DARWIN_FORCE_START=1.\n" + "=" * 60)
         raise SystemExit(3)

@@ -1,4 +1,4 @@
-"""Panel de estado de Darwin: un mensaje fijo en el canal del lobby que dice si el bot está
+"""Panel de estado de Farol: un mensaje fijo en el canal del lobby que dice si el bot está
 encendido o apagado, y evita que dos personas lo enciendan a la vez.
 
 Un bot apagado no puede escribir nada por sí mismo, así que el aviso funciona en tres capas:
@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-log = logging.getLogger("darwin.status")
+log = logging.getLogger("farol.status")
 
 HEARTBEAT_SECONDS = 60
 LIVE_WINDOW_SECONDS = 150  # sin señal en este lapso = se considera apagado (2 latidos perdidos + margen)
@@ -41,11 +41,11 @@ def new_instance_id() -> str:
 def online_embed(operator: str, instance_id: str, now: float) -> dict:
     ts = int(now)
     return {
-        "title": "🟢 Darwin está ENCENDIDO",
+        "title": "🟢 Farol está ENCENDIDO",
         "description": (
             f"Lo tiene encendido **{operator}**.\n"
             f"Última señal: <t:{ts}:R>\n\n"
-            "_Si la última señal tiene más de 2 minutos, Darwin se apagó sin avisar._"
+            "_Si la última señal tiene más de 2 minutos, Farol se apagó sin avisar._"
         ),
         "color": _GREEN,
         "footer": {"text": f"{_FOOTER_PREFIX}{instance_id}"},
@@ -55,10 +55,10 @@ def online_embed(operator: str, instance_id: str, now: float) -> dict:
 def offline_embed(operator: str, now: float) -> dict:
     ts = int(now)
     return {
-        "title": "🔴 Darwin está APAGADO",
+        "title": "🔴 Farol está APAGADO",
         "description": (
             f"Se apagó <t:{ts}:R> (lo tenía encendido **{operator}**).\n\n"
-            "**Los comandos y botones de Darwin NO van a responder** hasta que alguien lo encienda con `start.bat`."
+            "**Los comandos y botones de Farol NO van a responder** hasta que alguien lo encienda con `start.bat`."
         ),
         "color": _RED,
         "footer": {"text": f"{_FOOTER_PREFIX}-"},

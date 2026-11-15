@@ -253,7 +253,7 @@ class GenerationEngine:
                         compact = " ".join(reason.split())[-500:]
                         line += f" — {compact}"
                     lines.append(line)
-                lines.append("Darwin no modificó el YAML ni el APWorld; revisa/elimina/reemplaza el archivo indicado.")
+                lines.append("Farol no modificó el YAML ni el APWorld; revisa/elimina/reemplaza el archivo indicado.")
                 raise GenerationError("\n".join(lines))
             fatal = str(payload.get("fatal") or text[-2500:] or "Preflight falló.")
             raise GenerationError(f"Preflight de Archipelago falló: {fatal}")
@@ -327,7 +327,7 @@ class GenerationEngine:
 
         # Some community worlds can spend several minutes doing CPU-heavy work
         # without writing anything to stdout. Silence is therefore not proof that
-        # Archipelago is frozen. Older Darwin builds killed a healthy generation
+        # Archipelago is frozen. Older Farol builds killed a healthy generation
         # after 180 seconds with no output, which is especially common on large
         # multiworlds. Keep a generous hard cap for genuinely stuck processes, but
         # never terminate only because stdout is quiet.
@@ -349,7 +349,7 @@ class GenerationEngine:
                 )
                 raise GenerationError(
                     f"La generación superó {int(hard_timeout // 60)} minutos. "
-                    "Darwin la canceló para evitar un proceso bloqueado; revisa `generation_error.log`.",
+                    "Farol la canceló para evitar un proceso bloqueado; revisa `generation_error.log`.",
                     log_path=log_path,
                 )
 
@@ -440,7 +440,7 @@ class GenerationEngine:
             omitted = dropped - len(head)
             data = (
                 bytes(head)
-                + f"\n\n[... Darwin omitió {omitted} bytes del medio del log ...]\n\n".encode()
+                + f"\n\n[... Farol omitió {omitted} bytes del medio del log ...]\n\n".encode()
                 + bytes(tail)
             )
         return data.decode("utf-8", errors="replace")
@@ -474,7 +474,7 @@ class GenerationEngine:
     def _diagnose(self, key: str, log_text: str) -> str:
         compact = log_text[-16000:]
 
-        # A previous Darwin build disabled external weights with an empty
+        # A previous Farol build disabled external weights with an empty
         # string. Archipelago resolves relative paths against Players/, so the
         # empty value became the Players directory and was then opened as a
         # YAML. Never blame a community APWorld for this internal runner error.
@@ -483,9 +483,9 @@ class GenerationEngine:
             or re.search(r"ValueError: File [^\r\n]*[\\/]Players[\\/]? is invalid", compact, re.I)
         ):
             return (
-                "Darwin pasó por error la carpeta **Players** como si fuera un YAML de weights. "
+                "Farol pasó por error la carpeta **Players** como si fuera un YAML de weights. "
                 "Este es un fallo interno de la versión anterior, no de Sonic Mania ni de tus YAML/APWorlds. "
-                "Actualiza `native_generate_runner.py`, reinicia Darwin y vuelve a generar."
+                "Actualiza `native_generate_runner.py`, reinicia Farol y vuelve a generar."
             )
 
         # DK64 v1.5.8 validates the base ROM during stage_assert_generate.
@@ -503,7 +503,7 @@ class GenerationEngine:
                 "El **APWorld de DK64 sí cargó**; el fallo es la ROM base de Donkey Kong 64" + got + ". "
                 "DK64 v1.5.8 exige la ROM vanilla USA en **big endian** con CRC32 `D44B4FC6`. "
                 "Coloca tu copia legal como `data/imports/dk64.z64` y vuelve a generar. "
-                "Darwin la validará antes de iniciar Archipelago."
+                "Farol la validará antes de iniciar Archipelago."
             )
         if "DARWIN_ERROR:dk64_rom_missing" in compact or "No ROM file selected" in compact:
             return (
@@ -520,14 +520,14 @@ class GenerationEngine:
             return (
                 "La generación llegó correctamente a **Ocarina of Time**, pero falta su ROM base v1.0. "
                 "Coloca tu copia legal de OoT dentro de `data/imports/` (el nombre puede ser cualquiera con "
-                "extensión `.z64`, `.n64` o `.v64`). Darwin validará automáticamente el MD5 aceptado por "
+                "extensión `.z64`, `.n64` o `.v64`). Farol validará automáticamente el MD5 aceptado por "
                 "Archipelago y la preparará sin abrir ventanas ocultas."
             )
 
         # A console prompt cannot be answered through the desktop lifetime pipe.
         if "EOFError: EOF when reading a line" in compact:
             return (
-                "El generador intentó pedir una respuesta por consola. Darwin no puede contestar "
+                "El generador intentó pedir una respuesta por consola. Farol no puede contestar "
                 "preguntas interactivas desde Discord; revisa la pregunta y el módulo que la hizo "
                 "en CMD / Consola o en `generation_error.log`."
             )
@@ -545,18 +545,18 @@ class GenerationEngine:
                 if detail:
                     return (
                         f"El generador rechazó el YAML **{actual_name}**: {detail} "
-                        "Darwin no lo modificó; corrige ese valor en el YAML (o usa la misma versión del APWorld con la "
+                        "Farol no lo modificó; corrige ese valor en el YAML (o usa la misma versión del APWorld con la "
                         "que se generó el YAML) y vuelve a generar."
                     )
                 return (
-                    f"El generador señala el YAML **{actual_name}**. Darwin no lo modificó; "
+                    f"El generador señala el YAML **{actual_name}**. Farol no lo modificó; "
                     "corrígelo o quítalo y vuelve a generar."
                 )
             # Generate.py can inherit weights/meta paths from host.yaml.  Those
             # files are not session inputs and must never be blamed on a player.
             return (
                 f"Archipelago intentó cargar el YAML externo **{raw_name}**, que no pertenece a este Archi. "
-                "Darwin aisló la generación para que no use weights/meta globales; reinicia el bot y vuelve a generar."
+                "Farol aisló la generación para que no use weights/meta globales; reinicia el bot y vuelve a generar."
             )
 
         # Only attribute a generation failure to an APWorld when its filename
@@ -571,7 +571,7 @@ class GenerationEngine:
                 rec = next((r for r in self.store.apworld_records(key) if r.filename == name), None)
                 extra = f" · juego: **{rec.game}**" if rec and rec.game else ""
                 version = f" · versión: `{rec.world_version}`" if rec and rec.world_version else ""
-                return f"El error apunta al APWorld **{name}**{extra}{version}. Darwin no lo reparó ni reempaquetó; revisa esa versión."
+                return f"El error apunta al APWorld **{name}**{extra}{version}. Farol no lo reparó ni reempaquetó; revisa esa versión."
 
         # Fill errors usually include the affected slot in parentheses.
         m = re.search(r"Missing:.*?\(([^()\r\n]+)\)", compact, re.I | re.S)
@@ -586,9 +586,9 @@ class GenerationEngine:
                     except Exception:
                         pass
                     game_txt = f" ({game})" if game else ""
-                    return f"El FillError afecta al slot **{slot}**{game_txt}, cargado desde **{rec.filename}**. Revisa ese YAML/APWorld; Darwin no cambia su lógica."
+                    return f"El FillError afecta al slot **{slot}**{game_txt}, cargado desde **{rec.filename}**. Revisa ese YAML/APWorld; Farol no cambia su lógica."
         if "Fill.FillError" in compact:
-            return "Archipelago produjo un **FillError**. Darwin no altera items, reglas ni fillers; revisa los YAML/APWorlds indicados en `generation_error.log`."
+            return "Archipelago produjo un **FillError**. Farol no altera items, reglas ni fillers; revisa los YAML/APWorlds indicados en `generation_error.log`."
         exit_code = re.search(r"DARWIN_PROCESS_EXIT: returncode=(-?\d+) hex=(0x[0-9A-F]{8})", compact)
         if exit_code and not fatal_region:
             return (
@@ -604,7 +604,7 @@ class GenerationEngine:
                 "El generador terminó antes de confirmar su preparación. "
                 "Revisa `generation_error.log` para identificar el error de arranque."
             )
-        return "Archipelago rechazó la generación. Revisa `generation_error.log`; Darwin conserva los YAML/APWorlds sin modificar su lógica."
+        return "Archipelago rechazó la generación. Revisa `generation_error.log`; Farol conserva los YAML/APWorlds sin modificar su lógica."
 
     async def generate(
         self,

@@ -104,7 +104,7 @@ def analyze_inputs(
     builtin_game_names: set[str],
     players: list[dict[str, Any]] | None = None,
 ) -> SessionInputStatus:
-    """Pair inputs by their Darwin player, not by the person who uploaded them.
+    """Pair inputs by their Farol player, not by the person who uploaded them.
 
     A file can be uploaded/forwarded by one Discord user and assigned to a different
     player, including a player with no Discord account. APWorlds remain session-wide:

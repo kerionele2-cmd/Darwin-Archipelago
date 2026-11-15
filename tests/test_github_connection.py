@@ -131,7 +131,7 @@ class GithubConnectionTests(unittest.TestCase):
         with patch('actualizador._git_credential', return_value=credential), \
                 patch('actualizador._request', return_value=b'{}'), \
                 patch('actualizador.subprocess.run', return_value=response()) as approve:
-            updater.connect_github(Path('/offline/Darwin'))
+            updater.connect_github(Path('/offline/Farol'))
         self.assertEqual(approve.call_args.args[0], command + ['credential', 'approve'])
         self.assertNotIn(SECRET, repr(approve.call_args.args))
         self.assertIn('password=' + SECRET, approve.call_args.kwargs['input'])
@@ -142,7 +142,7 @@ class GithubConnectionTests(unittest.TestCase):
                 patch('actualizador._request', side_effect=updater.AuthRequired('La cuenta no tiene acceso')), \
                 patch('actualizador.subprocess.run') as approve:
             with self.assertRaisesRegex(updater.AuthRequired, 'cuenta no tiene acceso'):
-                updater.connect_github(Path('/offline/Darwin'))
+                updater.connect_github(Path('/offline/Farol'))
         approve.assert_not_called()
 
 

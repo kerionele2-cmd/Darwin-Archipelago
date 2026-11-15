@@ -1,4 +1,4 @@
-"""Private Windows Python hosts with Darwin's process name and PE resources.
+"""Private Windows Python hosts with Farol's process name and PE resources.
 
 Only derived files below this installation's virtual environment are written.
 The installed interpreter, DLLs and pyvenv.cfg are never modified.
@@ -18,10 +18,10 @@ import sys
 import tempfile
 
 
-HOST_SCHEMA = 3
+HOST_SCHEMA = 4
 # Discord's game catalog maps darwin.exe to the unrelated Darwin Project game.
-HOST_FILENAME = 'DarwinArchipelago.exe'
-ROLES = {'panel': (HOST_FILENAME, 'Darwin'), 'bot': (HOST_FILENAME, 'Darwin')}
+HOST_FILENAME = 'FarolArchipelago.exe'
+ROLES = {'panel': (HOST_FILENAME, 'Farol'), 'bot': (HOST_FILENAME, 'Farol')}
 
 
 def _align(value: bytes) -> bytes:
@@ -44,11 +44,11 @@ def version_resource(description: str, filename: str, version: str) -> bytes:
     major, minor, patch = numbers
     fixed = struct.pack('<13I', 0xFEEF04BD, 0x10000, major << 16 | minor, patch << 16,
                         major << 16 | minor, patch << 16, 0x3F, 0, 0x40004, 1, 0, 0, 0)
-    fields = {'CompanyName': 'Darwin Archipelago', 'FileDescription': description,
-              'FileVersion': version + '.0', 'ProductName': 'Darwin Archipelago',
+    fields = {'CompanyName': 'Farol Archipelago', 'FileDescription': description,
+              'FileVersion': version + '.0', 'ProductName': 'Farol Archipelago',
               'ProductVersion': version + '.0', 'InternalName': Path(filename).stem,
               'OriginalFilename': filename,
-              'LegalCopyright': 'Python runtime: Python Software Foundation. Darwin desktop integration.'}
+              'LegalCopyright': 'Python runtime: Python Software Foundation. Farol desktop integration.'}
     strings = [_version_block(key, (value + '\0').encode('utf-16le')) for key, value in fields.items()]
     table = _version_block('040904B0', children=strings)
     translations = _version_block('Translation', struct.pack('<HH', 0x409, 1200), text=False)
@@ -200,12 +200,12 @@ def prepare_windows_hosts(project: Path) -> dict[str, Path]:
     hashes = {name: _sha(path) for name, path in sources.items()}
     fingerprint = hashlib.sha256(json.dumps({'schema': HOST_SCHEMA, 'version': version, 'filename': HOST_FILENAME,
         'source': hashes, 'venv': _sha(config), 'icons': list(_PNG_ICONS)}, sort_keys=True).encode()).hexdigest()
-    directory = venv / ('.darwin-host-' + fingerprint[:16])
+    directory = venv / ('.farol-host-' + fingerprint[:16])
     names = {filename for filename in sources if filename.endswith('.dll')} | {role[0] for role in ROLES.values()}
     if not _complete(directory, fingerprint, names):
         if directory.exists() or directory.is_symlink() or directory.is_junction():
-            raise OSError('La copia privada de los ejecutables de Darwin no supera su verificación.')
-        with tempfile.TemporaryDirectory(prefix='.darwin-host-build-', dir=venv) as temporary:
+            raise OSError('La copia privada de los ejecutables de Farol no supera su verificación.')
+        with tempfile.TemporaryDirectory(prefix='.farol-host-build-', dir=venv) as temporary:
             staging = Path(temporary) / 'ready'
             staging.mkdir()
             for name, source in sources.items():
@@ -244,9 +244,9 @@ def host_environment(values: dict) -> dict:
 
 def normalize_base_executable() -> None:
     # CPython's venv discovery assumes the base executable shares its name.
-    # A private Darwin host has a different name, so retain the real base
+    # A private Farol host has a different name, so retain the real base
     # interpreter for packages which create another virtual environment.
-    names = {HOST_FILENAME, 'Darwin.exe', 'DarwinPanel.exe', 'DarwinBot.exe'}
+    names = {HOST_FILENAME, 'DarwinArchipelago.exe', 'Darwin.exe', 'DarwinPanel.exe', 'DarwinBot.exe'}
     if os.name == 'nt' and Path(sys.executable).name in names:
         base = Path(sys.base_prefix) / 'python.exe'
         if base.is_file():

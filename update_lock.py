@@ -34,7 +34,7 @@ def _lock_descriptor(descriptor: int) -> None:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-            raise InstallationBusy("La instalación está siendo utilizada por otro proceso de Darwin.") from exc
+            raise InstallationBusy("La instalación está siendo utilizada por otro proceso de Farol.") from exc
         raise
 
 

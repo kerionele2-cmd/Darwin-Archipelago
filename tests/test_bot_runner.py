@@ -168,15 +168,15 @@ class PanelStopReportingTests(unittest.TestCase):
         app = self.make_app(False)
         app._stop_worker()
         app._announce_off.assert_not_called()
-        self.assertIn("No pude apagar Darwin", app.write.call_args.args[0])
-        self.assertNotIn("Darwin apagado", app.write.call_args.args[0])
+        self.assertIn("No pude apagar Farol", app.write.call_args.args[0])
+        self.assertNotIn("Farol apagado", app.write.call_args.args[0])
         self.assertFalse(app.stopping)
 
     def test_successful_stop_announces_after_process_has_stopped(self):
         app = self.make_app(True)
         app._stop_worker()
         app._announce_off.assert_called_once()
-        self.assertIn("Darwin apagado", app.write.call_args.args[0])
+        self.assertIn("Farol apagado", app.write.call_args.args[0])
         self.assertFalse(app.stopping)
 
     def test_close_does_not_hide_window_if_child_cannot_stop(self):

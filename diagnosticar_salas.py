@@ -53,7 +53,7 @@ async def diagnose(project_dir: Path = ROOT) -> int:
     keys = sorted(p.name for p in sessions.iterdir() if p.is_dir() and not p.is_symlink())
     found = confirmed = 0
     timeout = aiohttp.ClientTimeout(total=15)
-    headers = {"User-Agent": "DarwinArchipelagoOwnershipDiagnostic/1.0"}
+    headers = {"User-Agent": "FarolArchipelagoOwnershipDiagnostic/1.0"}
     async with aiohttp.ClientSession(
         cookie_jar=client._ensure_cookie_jar(), timeout=timeout, headers=headers,
     ) as session:

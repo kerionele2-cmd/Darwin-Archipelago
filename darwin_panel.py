@@ -1,4 +1,4 @@
-"""Darwin Panel: ventana para encender y apagar el bot (sin tocar la consola).
+"""Farol Panel: ventana para encender y apagar el bot (sin tocar la consola).
 
 - ENCENDER: arranca bot.py en segundo plano y muestra su registro aquí.
 - APAGAR: lo apaga con calma y avisa "apagado" en el canal del lobby.
@@ -29,7 +29,7 @@ except ImportError:  # Python sin Tcl/Tk
 
         ctypes.windll.user32.MessageBoxW(
             0, "Este Python no trae tkinter. Reinstala Python 3.12 dejando marcada la opción 'tcl/tk and IDLE'.",
-            "Darwin Panel", 0x10)
+            "Farol Panel", 0x10)
     else:
         print("Falta tkinter.")
     sys.exit(1)
@@ -51,9 +51,9 @@ SESSION_ACTION_COLORS = {
 DISABLED_ACTION_BACKGROUND = "#e5e7eb"
 DISABLED_ACTION_FOREGROUND = "#6b7280"
 STATES = {
-    "off": ("APAGADO", "#c0392b", "Darwin está apagado"),
+    "off": ("APAGADO", "#c0392b", "Farol está apagado"),
     "starting": ("ENCENDIENDO…", "#d68910", "Arrancando, espera unos segundos"),
-    "on": ("ENCENDIDO", "#27ae60", "Darwin está funcionando"),
+    "on": ("ENCENDIDO", "#27ae60", "Farol está funcionando"),
     "stopping": ("APAGANDO…", "#d68910", "Apagando y avisando en Discord"),
 }
 
@@ -78,7 +78,7 @@ class App:
         set_taskbar_identity()
         self.root = tk.Tk()
         apply_window_icon(self.root)
-        self.root.title("Darwin")
+        self.root.title("Farol")
         self.root.geometry("980x700")
         self.root.minsize(760, 540)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -338,7 +338,7 @@ class App:
         if not messagebox.askyesno(
             "Eliminar archivo",
             f"¿Eliminar {file.kind} «{file.filename}» de «{session.name}»?\n\n"
-            "Se quitará su copia guardada en Darwin. Si la sesión ya fue generada, tendrás que generar de nuevo. "
+            "Se quitará su copia guardada en Farol. Si la sesión ya fue generada, tendrás que generar de nuevo. "
             "La sala alojada en Archipelago no se borrará.",
         ):
             return
@@ -357,7 +357,7 @@ class App:
             "Eliminar sesión",
             f"¿Eliminar la sesión «{session.name}»?\n\n"
             "Se detendrán sus tareas y se borrarán sus YAML, APWorld, resultados y datos locales. "
-            "Darwin dejará de gestionar esta partida. El hilo de Discord y la sala de Archipelago se conservarán.",
+            "Farol dejará de gestionar esta partida. El hilo de Discord y la sala de Archipelago se conservarán.",
         ):
             return
         self._submit_session_action("delete_session", session.key)
@@ -372,7 +372,7 @@ class App:
             "Volver a preparación",
             f"¿Volver a preparar «{session.name}» con los mismos archivos?\n\n"
             "Se borrarán la seed local, el progreso, los hints y los datos de la sala anterior. "
-            "Se retirarán los avisos de sala de Darwin en el hilo.\n\n"
+            "Se retirarán los avisos de sala de Farol en el hilo.\n\n"
             "Se conservan los YAML, APWorld, jugadores y ajustes para generar otra partida.\n\n"
             "La sala anterior seguirá existiendo en archipelago.gg: su servicio no ofrece borrado desde el bot.",
         ):
@@ -471,7 +471,7 @@ class App:
     def save_console(self) -> None:
         destination = filedialog.asksaveasfilename(
             parent=self.root, title="Guardar consola", defaultextension=".log",
-            initialfile="darwin_consola.log", filetypes=(("Registro de texto", "*.log"), ("Todos los archivos", "*.*")),
+            initialfile="farol_consola.log", filetypes=(("Registro de texto", "*.log"), ("Todos los archivos", "*.*")),
         )
         if not destination:
             return
@@ -518,9 +518,9 @@ class App:
             self.env = self.runner.environment
             self.info.configure(text=self._info_text())
             self._next_session_refresh = 0.0
-            self.write("— Encendiendo Darwin —")
+            self.write("— Encendiendo Farol —")
         except RunnerError as exc:
-            messagebox.showerror("Darwin Panel", str(exc))
+            messagebox.showerror("Farol Panel", str(exc))
         self.render()
 
     def turn_off(self) -> None:
@@ -528,7 +528,7 @@ class App:
             return
         self.stopping = True
         self.render()
-        self.write("— Apagando Darwin —")
+        self.write("— Apagando Farol —")
         threading.Thread(target=self._stop_worker, daemon=True).start()
 
     def _stop_worker(self) -> None:
@@ -555,9 +555,9 @@ class App:
     def _after_stop(self, result: str, stopped: bool = True) -> None:
         self.stopping = False
         if stopped:
-            self.write(f"— Darwin apagado ({result}) —")
+            self.write(f"— Farol apagado ({result}) —")
         else:
-            self.write(f"— No pude apagar Darwin: {result}. Puedes volver a intentarlo. —")
+            self.write(f"— No pude apagar Farol: {result}. Puedes volver a intentarlo. —")
         self.render()
 
     def tick(self) -> None:
@@ -573,11 +573,11 @@ class App:
             code, self.runner.exit_code = self.runner.exit_code, None
             if code == CONFLICT_EXIT_CODE:
                 messagebox.showwarning(
-                    "Darwin ya está encendido",
-                    "Otra copia de Darwin ya está encendida (otro PC, o se apagó hace menos de 3 minutos).\n\n"
+                    "Farol ya está encendido",
+                    "Otra copia de Farol ya está encendida (otro PC, o se apagó hace menos de 3 minutos).\n\n"
                     "Pídele que la apague y vuelve a intentar. Si se cayó, espera 3 minutos.")
             elif code not in (0, None):
-                self.write(f"— Darwin se detuvo con código {code}. Revisa el registro de arriba. —")
+                self.write(f"— Farol se detuvo con código {code}. Revisa el registro de arriba. —")
             if code != CONFLICT_EXIT_CODE and getattr(self.runner, "instance_id", None):
                 # Also repair the status if Task Manager killed the supervisor
                 # while this panel survived. Capture the old identity before
@@ -628,7 +628,7 @@ class App:
                 self._closing = False
                 if hasattr(self, "updates"):
                     self.updates.closed = False
-                messagebox.showerror("Darwin Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
+                messagebox.showerror("Farol Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
                 self.render()
                 return
             self._announce_off()

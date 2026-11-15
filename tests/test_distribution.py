@@ -13,7 +13,7 @@ class DistributionTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "source"
         self.root.mkdir()
-        self.output = Path(self.tmp.name) / "Darwin.zip"
+        self.output = Path(self.tmp.name) / "Farol.zip"
         for name in REQUIRED_ROOT_FILES:
             (self.root / name).write_bytes(f"source {name}".encode())
         for name in REQUIRED_ARCHIPELAGO_RUNTIME_FILES:
@@ -43,12 +43,12 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(empaquetar(self.root, self.output), self.output)
 
         names = self.names()
-        self.assertEqual({n.split("/", 1)[0] for n in names}, {"INICIAR.bat", "Darwin"})
-        self.assertIn("Darwin/iniciar_darwin.py", names)
-        self.assertIn("Darwin/session_overview.py", names)
-        self.assertIn("Darwin/VERSION.txt", names)
-        self.assertNotIn("Darwin/crear_paquete_amigos.py", names)
-        self.assertNotIn("Darwin/start.bat", names)
+        self.assertEqual({n.split("/", 1)[0] for n in names}, {"INICIAR.bat", "Farol"})
+        self.assertIn("Farol/iniciar_darwin.py", names)
+        self.assertIn("Farol/session_overview.py", names)
+        self.assertIn("Farol/VERSION.txt", names)
+        self.assertNotIn("Farol/crear_paquete_amigos.py", names)
+        self.assertNotIn("Farol/start.bat", names)
         self.assertFalse(any("actualizaciones/" in name or "/tests/" in name for name in names))
 
     def test_private_files_roms_and_caches_are_not_exported(self):
@@ -68,7 +68,7 @@ class DistributionTests(unittest.TestCase):
         with zipfile.ZipFile(self.output) as archive:
             for name in archive.namelist():
                 self.assertNotIn(b"private-marker-do-not-export", archive.read(name), name)
-            self.assertIn("Darwin/.env.example", archive.namelist())
+            self.assertIn("Farol/.env.example", archive.namelist())
 
     def test_runtime_binary_and_zip_resources_are_byte_exact(self):
         resources = {
@@ -87,7 +87,7 @@ class DistributionTests(unittest.TestCase):
         with zipfile.ZipFile(self.output) as archive:
             self.assertIsNone(archive.testzip())
             for name, body in resources.items():
-                self.assertEqual(archive.read("Darwin/" + name), body)
+                self.assertEqual(archive.read("Farol/" + name), body)
 
     def test_missing_entrypoint_fails_without_replacing_existing_archive(self):
         self.output.write_bytes(b"existing-user-output")

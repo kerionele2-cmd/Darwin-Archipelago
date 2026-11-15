@@ -91,12 +91,12 @@ def verify_bundled_archipelago() -> None:
             "La copia incluida de Archipelago esta incompleta. No voy a descargar el ZIP de codigo fuente de GitHub "
             "porque no contiene todos los recursos runtime que necesita el generador.\n"
             f"Faltan:\n{shown}\n"
-            "Vuelve a extraer el paquete Darwin Archipelago REMAKE completo."
+            "Vuelve a extraer el paquete Farol Archipelago REMAKE completo."
         )
     version = detect_version()
     if version != EXPECTED_AP_VERSION:
         raise RuntimeError(
-            f"Darwin REMAKE requiere Archipelago {EXPECTED_AP_VERSION}; la carpeta incluida reporta {version}."
+            f"Farol REMAKE requiere Archipelago {EXPECTED_AP_VERSION}; la carpeta incluida reporta {version}."
         )
 
 
@@ -135,7 +135,7 @@ def main() -> None:
     make_env()
     print("\n============================================")
     print("INSTALACION TERMINADA")
-    print("Ejecuta INICIAR.bat en la carpeta principal para abrir Darwin Panel.")
+    print("Ejecuta INICIAR.bat en la carpeta principal para abrir Farol Panel.")
     print("============================================")
 
 

@@ -17,7 +17,7 @@ def _custom_apworld_index(user_dir: Path) -> dict[str, dict]:
     """Map manifest game names to the staged APWorld that provides them.
 
     Archipelago records import exceptions under the package/file stem (for
-    example ``dk64``), while Darwin previously looked them up only by the
+    example ``dk64``), while Farol previously looked them up only by the
     human game name (``Donkey Kong 64``).  This made real import errors vanish
     from the Discord message.
     """
@@ -84,7 +84,7 @@ def main() -> int:
         dependency_notes = prime_known_apworld_dependencies(user_dir)
         hidden = configure_runtime(ap_dir, user_dir, set(args.override_world))
         import Utils  # type: ignore
-        Utils.init_logging("DarwinPreflight")
+        Utils.init_logging("FarolPreflight")
         with protect_archipelago_binary_dependencies(ap_dir):
             import worlds  # type: ignore
         from worlds.AutoWorld import AutoWorldRegister  # type: ignore

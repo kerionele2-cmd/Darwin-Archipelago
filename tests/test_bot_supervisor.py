@@ -26,7 +26,7 @@ from pathlib import Path
 data=Path(os.environ['DATA_DIR']); data.mkdir(parents=True, exist_ok=True)
 child=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdin=subprocess.DEVNULL)
 (data/'processes.json').write_text(json.dumps({'bot':os.getpid(),'generator':child.pid}))
-print('Darwin listo', flush=True)
+print('Farol listo', flush=True)
 while os.environ.get('IGNORE_STOP') == '1' or not (data/'stop.request').exists():
     time.sleep(.02)
 '''
