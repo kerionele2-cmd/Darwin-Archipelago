@@ -50,6 +50,7 @@ def preparar_entorno(root: Path) -> None:
     subprocess.run(
         [sys.executable, str(root / 'bootstrap_archipelago.py')],
         cwd=root, check=True, stdin=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
     )
     if not entorno_disponible(root):
         raise RuntimeError('El entorno no esta completo. Revisa el error de instalacion anterior.')
@@ -406,6 +407,7 @@ def _apply_startup_update(original_args: list[str]) -> None:
 
 def _launch_panel(python: Path, *, native: bool = False) -> None:
     options = {'cwd': ROOT}
+    options.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.name == 'nt':
         options['creationflags'] = subprocess.CREATE_NO_WINDOW
     if native:
@@ -435,6 +437,9 @@ def _run_panel() -> int:
         if target is not None and target.resolve() != Path(sys.executable).resolve():
             relaunch = target
         else:
+            if os.name == 'nt':
+                from desktop_entry import install_entry
+                install_entry(ROOT)
             if not configurar(ROOT):
                 return 0
             import gc
@@ -488,7 +493,8 @@ def main(argv=None) -> int:
             for name in ('__PYVENV_LAUNCHER__', 'PYTHONEXECUTABLE'):
                 environment.pop(name, None)
             subprocess.Popen([str(gui), str(ROOT / 'iniciar_darwin.py'), '--welcome'],
-                             cwd=ROOT, env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
+                             cwd=ROOT, env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 0
         args.welcome = True
     _apply_startup_update(original_args)
@@ -497,6 +503,9 @@ def main(argv=None) -> int:
         with InstallationLease(ROOT, 'panel'):
             from startup_ui import welcome
             command = welcome(ROOT)
+            if command is not None and os.name == 'nt':
+                from desktop_entry import install_entry
+                install_entry(ROOT)
         # The real panel acquires its lease after the welcome releases it.
         if command is not None:
             python, native = command

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 APP_DIRECTORY = "Farol"
 LAUNCHER = "INICIAR.vbs"
 APP_MODULES = (
+    "desktop_entry.py",
     "startup_ui.py",
     "windows_host.py",
     "app_icon.py",

@@ -1,2 +1,2 @@
-Farol Archipelago REMAKE 1.6.1
+Farol Archipelago REMAKE 1.6.2
 Base Archipelago: 0.6.8 runtime completo

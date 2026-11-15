@@ -32,6 +32,7 @@ def run(cmd: list[str], *, cwd: Path | None = None) -> None:
     subprocess.run(
         cmd, cwd=str(cwd) if cwd else None, check=True,
         stdin=subprocess.DEVNULL, env=env,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
     )
 
 
@@ -49,6 +50,7 @@ def create_venv() -> None:
                 text=True,
                 check=True,
                 stdin=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError(

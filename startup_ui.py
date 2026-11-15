@@ -15,6 +15,7 @@ import time
 
 
 START = b"FAROL_PREPARE\n"
+MIN_WELCOME_SECONDS = 2.0
 
 
 @contextmanager
@@ -126,6 +127,7 @@ def welcome(root: Path) -> tuple[Path, bool] | None:
 
     set_taskbar_identity()
     window = tk.Tk()
+    window.withdraw()
     window.title('Farol')
     window.configure(bg='#082d39')
     window.resizable(False, False)
@@ -145,14 +147,20 @@ def welcome(root: Path) -> tuple[Path, bool] | None:
     width, height = window.winfo_reqwidth(), window.winfo_reqheight()
     window.geometry(f'{width}x{height}+{max(0, (window.winfo_screenwidth()-width)//2)}'
                     f'+{max(0, (window.winfo_screenheight()-height)//2)}')
+    window.deiconify()
+    window.update_idletasks()
+    shown_at = time.monotonic()
     outcome = None
     process = None
     tree = None
     cancelled = False
+    completion_timer = None
 
     def close():
         nonlocal cancelled
         cancelled = True
+        if completion_timer is not None:
+            window.after_cancel(completion_timer)
         window.quit()
 
     window.protocol('WM_DELETE_WINDOW', close)
@@ -177,15 +185,22 @@ def welcome(root: Path) -> tuple[Path, bool] | None:
                 process.stdin.flush()
 
                 def poll():
-                    nonlocal outcome
+                    nonlocal outcome, completion_timer, tree
                     if process.poll() is None:
                         window.after(60, poll)
                         return
+                    if tree is not None:
+                        tree.close()
+                        tree = None
                     try:
                         result = json.loads(result_path.read_text(encoding='utf-8'))
                         if process.returncode or 'error' in result:
                             raise RuntimeError(result.get('error') or 'La preparación se interrumpió.')
                         outcome = (Path(result['python']), bool(result['native']))
+                        remaining = MIN_WELCOME_SECONDS - (time.monotonic() - shown_at)
+                        if remaining > 0:
+                            completion_timer = window.after(int(remaining * 1000) + 1, window.quit)
+                            return
                     except (OSError, ValueError, KeyError, RuntimeError) as exc:
                         _save_failure_log(root, log)
                         messagebox.showerror('Farol', f'No se pudo iniciar Farol. {exc}\n\n'

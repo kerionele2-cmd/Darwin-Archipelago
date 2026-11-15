@@ -169,7 +169,7 @@ raise SystemExit(startup_ui.prepare_worker(Path(sys.argv[2]).parent,Path(sys.arg
 
 @unittest.skipUnless(os.name == 'nt' or os.environ.get('DISPLAY'), 'Desktop display required')
 class WelcomeWindowTests(unittest.TestCase):
-    def exercise(self, cancel, fail=False):
+    def exercise(self, cancel, fail=False, prepared=False):
         import tkinter as tk
         with tempfile.TemporaryDirectory(prefix='farol-window-') as directory:
             root = Path(directory)
@@ -182,7 +182,7 @@ class WelcomeWindowTests(unittest.TestCase):
             def spawn(command, **options):
                 script = ('import sys,json,time; from pathlib import Path; '
                           'sys.stdin.buffer.readline(); ' +
-                          ('time.sleep(60)' if cancel else
+                          ('time.sleep(60)' if cancel and not prepared else
                            'print("fixture diagnostic"); Path(sys.argv[1]).write_text(json.dumps({"error":"fixture setup failed"})); sys.exit(1)' if fail else
                            'Path(sys.argv[1]).write_text(json.dumps({"python":sys.executable,"native":False}))'))
                 process = real_spawn([sys.executable,'-u','-c',script,command[-1]], **options)
@@ -196,7 +196,9 @@ class WelcomeWindowTests(unittest.TestCase):
             window.after(180 if cancel else 20, inspect)
             with patch('tkinter.Tk', return_value=window), patch('startup_ui.subprocess.Popen', side_effect=spawn), \
                     patch('tkinter.messagebox.showerror') as error, patch.dict(os.environ, OPERATOR_NAME='keiron'):
+                started = time.monotonic()
                 result = startup_ui.welcome(root)
+                elapsed = time.monotonic() - started
             self.assertIn('Bienvenido, keiron', labels)
             self.assertIn('Farol se está iniciando...', labels)
             self.assertEqual(len(spawned), 1)
@@ -206,6 +208,7 @@ class WelcomeWindowTests(unittest.TestCase):
                 self.assertIsNone(result)
             else:
                 self.assertEqual(result, (Path(sys.executable), False))
+                self.assertGreaterEqual(elapsed,1.9)
             if fail:
                 error.assert_called_once()
                 self.assertIn('fixture setup failed', error.call_args.args[1])
@@ -222,9 +225,29 @@ class WelcomeWindowTests(unittest.TestCase):
     def test_failed_preparation_shows_an_error_and_keeps_a_local_log(self):
         self.exercise(False, fail=True)
 
+    def test_closing_during_the_readable_welcome_delay_does_not_open_the_panel(self):
+        self.exercise(True, prepared=True)
+
 
 @unittest.skipUnless(os.name == 'nt', 'Actual Windows Script Host check')
 class WindowsSilentEntryTests(unittest.TestCase):
+    def test_preparation_commands_run_without_console_windows(self):
+        import bootstrap_archipelago as bootstrap
+        with tempfile.TemporaryDirectory(prefix='farol-console-probe-') as directory:
+            root = Path(directory)
+            script = '''import ctypes,json
+from pathlib import Path
+ctypes.windll.kernel32.GetConsoleWindow.restype=ctypes.c_void_p
+Path('console.json').write_text(json.dumps({'console':ctypes.windll.kernel32.GetConsoleWindow()}))
+'''
+            bootstrap.run([sys.executable,'-c',script],cwd=root)
+            self.assertFalse(json.loads((root/'console.json').read_text())['console'])
+            (root/'bootstrap_archipelago.py').write_text(script,encoding='utf-8')
+            with patch.object(launcher,'entorno_disponible',side_effect=[False,True]), \
+                    patch.object(launcher.shutil,'which',return_value='offline-git-fixture'):
+                launcher.preparar_entorno(root)
+            self.assertFalse(json.loads((root/'console.json').read_text())['console'])
+
     def test_script_opens_pythonw_without_a_console_in_all_supported_layouts(self):
         for folder in ('Farol','Darwin',''):
             with self.subTest(folder=folder), tempfile.TemporaryDirectory(prefix='Farol inicio ñ ') as directory:
@@ -241,6 +264,8 @@ Path(__file__).with_name('launched.json').write_text(json.dumps({
     'args':sys.argv[1:], 'console':ctypes.windll.kernel32.GetConsoleWindow(),
     'pid':os.getpid(), 'parent':os.getppid()}))
 ''', encoding='utf-8')
+                from desktop_entry import install_entry
+                self.assertEqual(install_entry(app),base/'INICIAR.vbs')
                 host = Path(os.environ['SystemRoot']) / 'System32' / 'wscript.exe'
                 subprocess.run([str(host), str(base / 'INICIAR.vbs')], check=True,
                                timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)

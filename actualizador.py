@@ -30,6 +30,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_FILES = 128
 UPDATABLE_FILES = (
+    "desktop_entry.py",
     "startup_ui.py",
     "windows_host.py",
     "app_icon.py",
@@ -772,7 +773,7 @@ def _install_and_open(root: Path) -> int:
     if os.name == "nt" and python.with_name("pythonw.exe").is_file():
         python = python.with_name("pythonw.exe")
     subprocess.Popen([str(python), str(root / "iniciar_darwin.py"), "--panel"], cwd=root,
-                     stdin=subprocess.DEVNULL,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
     return 1 if failed else 0
 

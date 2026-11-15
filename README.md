@@ -91,13 +91,13 @@ El panel y el bot comparten **Farol** en Windows: el mismo ejecutable `FarolArch
 
 ### Bienvenida sin consola
 
-Desde **1.6.1**, abre **INICIAR.vbs** para entrar sin una ventana de CMD. Muestra el icono, **Bienvenido, tu nombre** y **Farol se está iniciando...**, usando `OPERATOR_NAME` de la configuración. Si aún no hay nombre guardado, muestra **Bienvenido**. Al terminar la preparación abre el panel; el bot se enciende con **ENCENDER**.
+Desde **1.6.2**, la bienvenida permanece visible **al menos dos segundos** y continúa abierta si la preparación tarda más. Muestra el farol, **Bienvenido, tu nombre** y **Farol se está iniciando...**, usando el nombre de operador guardado. Después abre el panel; el bot se enciende con **ENCENDER**. Cerrar la bienvenida cancela el arranque incluso cuando la preparación ya terminó.
 
-La preparación corre en un proceso propio. La ventana sigue respondiendo y, si la cierras, cancela esa preparación sin abrir el panel. Los errores aparecen en una ventana y conservan un registro local en `.updates/startup.log`.
+Al actualizar y abrir el panel en Windows, Farol prepara **INICIAR.vbs** en la primera capa y guarda el antiguo **INICIAR.bat** reconocido dentro de `inicio_anterior/`, en la carpeta del programa. Así queda un solo acceso visible. El respaldo conserva los bytes originales; las carpetas de partidas, permisos, configuración y Python se mantienen en su sitio. El acceso conserva la instalación que se estaba usando, incluso si hay carpetas Farol y Darwin a la vez.
 
-`INICIAR.bat` se mantiene como acceso compatible: entrega el arranque a Python sin consola y termina inmediatamente. Windows puede mostrar un destello al crear cualquier `.bat`; usa **INICIAR.vbs** para evitarlo por completo. La distribución nueva tiene solo ese inicio en la primera capa y conserva el `.bat` dentro de `Farol/`.
+Los accesos personalizados y las copias de desarrollo con Git se conservan sin reorganizar. En esas copias, abre **INICIAR.vbs**. Windows crea una consola al ejecutar cualquier `.bat`; ese acceso se conserva únicamente como compatibilidad dentro de `Farol/` o en el respaldo.
 
-Si actualizas desde el panel, el código obtiene la bienvenida automáticamente. Para disponer del nuevo acceso sin el destello, copia también **INICIAR.vbs** del ZIP junto al acceso de inicio anterior. Admite las carpetas `Farol`, `Darwin` y las instalaciones con archivos sueltos.
+La preparación sigue respondiendo y sus procesos se detienen al cancelar. Los errores aparecen en una ventana y guardan un registro local en `.updates/startup.log`. Los comandos de preparación y los arranques del panel usan las opciones de Windows que evitan ventanas de consola.
 
 ### Discord y superposición
 
@@ -111,7 +111,7 @@ El nombre de la cuenta del bot y de su aplicación en Discord se cambia desde [D
 
 En **Actualizaciones → Buscar ahora**, descarga la versión nueva, apaga el bot y pulsa **Instalar y abrir el panel**. Se mantienen las partidas, YAML/APWorld, salas, permisos, `.env`, `data` y el entorno instalado. La carpeta existente puede seguir llamándose `Darwin`; no necesitas renombrarla ni mover sus datos. `INICIAR.vbs` admite instalaciones dentro de `Farol`, de `Darwin` y con archivos sueltos.
 
-Para reemplazar archivos a mano, descarga [Farol 1.6.1](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_inicio_1.6.1.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
+Para reemplazar archivos a mano, descarga [Farol 1.6.2](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_inicio_1.6.2.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
 
 Los nombres internos de algunos módulos, variables, botones persistentes y paquetes automáticos se conservan para que las versiones anteriores puedan actualizarse y las partidas sigan funcionando. El repositorio conserva su dirección de GitHub. No se recupera la prueba de estrés.
 

@@ -10,7 +10,7 @@ if not exist "%FAROL_APP_DIR%\iniciar_darwin.py" (
   exit /b 1
 )
 if exist "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" (
-  start "" /b "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" "%FAROL_APP_DIR%\iniciar_darwin.py"
+  start "" /b "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" "%FAROL_APP_DIR%\iniciar_darwin.py" <nul >nul 2>&1
 ) else (
   where /q pyw.exe
   if errorlevel 1 (
@@ -18,7 +18,7 @@ if exist "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" (
     pause
     exit /b 1
   )
-  start "" /b pyw.exe -3.12 "%FAROL_APP_DIR%\iniciar_darwin.py"
+  start "" /b pyw.exe -3.12 "%FAROL_APP_DIR%\iniciar_darwin.py" <nul >nul 2>&1
 )
 if errorlevel 1 (
   echo.

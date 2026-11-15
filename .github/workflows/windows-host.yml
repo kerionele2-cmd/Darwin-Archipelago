@@ -11,8 +11,11 @@ on:
       - bot_supervisor.py
       - iniciar_darwin.py
       - startup_ui.py
+      - desktop_entry.py
+      - bootstrap_archipelago.py
       - INICIAR.vbs
       - tests/test_startup_welcome.py
+      - tests/test_desktop_entry.py
       - runtime_common.py
       - process_lifetime.py
       - update_lock.py
@@ -37,4 +40,4 @@ jobs:
       - name: Install configuration parser for the supervised launch check
         run: python -m pip install python-dotenv==1.2.4
       - name: Check real executable identity, virtual environment and icons
-        run: python -m unittest tests.test_windows_host tests.test_native_host_launch tests.test_startup_welcome -v
+        run: python -m unittest tests.test_windows_host tests.test_native_host_launch tests.test_startup_welcome tests.test_desktop_entry -v
