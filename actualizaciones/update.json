@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Bienvenida personalizada: muestra el farol, tu nombre de operador y Farol se está iniciando. Usa INICIAR.vbs para abrir sin CMD; el ZIP manual incluye ese acceso, que debe copiarse junto al inicio anterior. El .bat compatible entrega el arranque a Python sin consola y termina enseguida, aunque Windows puede mostrar un destello inicial. La preparación no bloquea la ventana; cerrarla cancela sus procesos y no enciende el bot. Se conservan partidas, permisos y configuración.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.6.1-c1fa345ce573.zip",
+  "notes": "Inicio corregido: la bienvenida dura al menos dos segundos y sigue abierta si la preparación tarda más. Al abrir el panel, prepara INICIAR.vbs como único acceso visible y respalda el .bat original reconocido en inicio_anterior, dentro del programa. Conserva la instalación activa, partidas, permisos y configuración. Los accesos personalizados y las copias de desarrollo con Git se conservan. También evita heredar la salida del CMD anterior y oculta los comandos de preparación.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.2-690dd7f95d44.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "c1fa345ce57341ac344ea941e7b55fce3ab3b09903020db2645f53ab7612d36d",
-  "size": 268383,
-  "version": "1.6.1"
+  "sha256": "690dd7f95d4438609bfa264f956fec10c0a83afb1633459fe957f45eb3ce3562",
+  "size": 270922,
+  "version": "1.6.2"
 }
