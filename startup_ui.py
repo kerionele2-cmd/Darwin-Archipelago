@@ -30,10 +30,12 @@ def _watch_parent() -> None:
             return
         finally:
             os.close(descriptor)
-        if os.name == 'posix':
+        if os.name == 'posix' and os.getpgrp() == os.getpid():
             os.killpg(os.getpgrp(), signal.SIGKILL)
         else:
-            os._exit(1)  # Windows Job also closes all installer descendants.
+            # Never signal a group this worker does not own. Windows Job also
+            # closes all installer descendants when the welcome exits.
+            os._exit(1)
 
     threading.Thread(target=parent_closed, daemon=True).start()
 
