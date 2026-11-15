@@ -238,7 +238,8 @@ import ctypes,json,os,sys
 from pathlib import Path
 ctypes.windll.kernel32.GetConsoleWindow.restype=ctypes.c_void_p
 Path(__file__).with_name('launched.json').write_text(json.dumps({
-    'args':sys.argv[1:], 'console':ctypes.windll.kernel32.GetConsoleWindow(), 'pid':os.getpid()}))
+    'args':sys.argv[1:], 'console':ctypes.windll.kernel32.GetConsoleWindow(),
+    'pid':os.getpid(), 'parent':os.getppid()}))
 ''', encoding='utf-8')
                 host = Path(os.environ['SystemRoot']) / 'System32' / 'wscript.exe'
                 subprocess.run([str(host), str(base / 'INICIAR.vbs')], check=True,
@@ -258,9 +259,22 @@ Path(__file__).with_name('launched.json').write_text(json.dumps({
                 api.OpenProcess.restype = wintypes.HANDLE
                 api.WaitForSingleObject.argtypes = [wintypes.HANDLE,wintypes.DWORD]
                 api.CloseHandle.argtypes = [wintypes.HANDLE]
-                handle = api.OpenProcess(0x100000,False,data['pid'])
-                if handle:
+                api.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE,wintypes.DWORD,
+                                                          wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+                # The venv pythonw redirector outlives its real Python child.
+                # Wait for that owned wrapper too before removing its .exe.
+                for pid in (data['pid'],data['parent']):
+                    handle = api.OpenProcess(0x100000 | 0x1000,False,pid)
+                    if not handle:
+                        continue
                     try:
+                        if pid == data['parent']:
+                            image = ctypes.create_unicode_buffer(32768)
+                            length = wintypes.DWORD(len(image))
+                            if not api.QueryFullProcessImageNameW(handle,0,image,ctypes.byref(length)):
+                                continue
+                            if not Path(image.value).resolve().is_relative_to(app.resolve()):
+                                continue
                         self.assertEqual(api.WaitForSingleObject(handle,5000),0)
                     finally:
                         api.CloseHandle(handle)
