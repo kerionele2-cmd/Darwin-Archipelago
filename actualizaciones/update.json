@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Corrige el nombre y el icono en el Administrador de tareas de Windows: el panel permanece como Darwin Panel y el motor como Darwin Bot. Prepara ejecutables privados usando el mismo Python y sus dependencias, con los originales conservados. Verificado en Windows: identidad real de los procesos, iconos, entorno virtual y apagado supervisado. Cierra los paneles anteriores y vuelve a abrir INICIAR.bat después de instalar.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.5.5-f6b8492d6614.zip",
+  "notes": "Darwin unificado: el panel y el bot comparten Darwin.exe, el nombre, el icono y la misma identidad de aplicación en Windows. Se elimina la prueba de estrés del panel y del programa. Se mantienen Sesiones, CMD / Consola, Actualizaciones y el apagado del bot al cerrar la ventana. Las partidas y los informes antiguos se conservan.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.5.6-0aaa983b255a.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "f6b8492d66142aa0e367256ed5e07d9ff80153af53c9bace5095a3451bffb632",
-  "size": 304727,
-  "version": "1.5.5"
+  "sha256": "0aaa983b255a0710f70de588e931076075a1bb6e320fa414c449e239d06bfc28",
+  "size": 291896,
+  "version": "1.5.6"
 }
