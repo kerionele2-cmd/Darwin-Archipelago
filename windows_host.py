@@ -18,8 +18,9 @@ import sys
 import tempfile
 
 
-HOST_SCHEMA = 2
-HOST_FILENAME = 'Darwin.exe'
+HOST_SCHEMA = 3
+# Discord's game catalog maps darwin.exe to the unrelated Darwin Project game.
+HOST_FILENAME = 'DarwinArchipelago.exe'
 ROLES = {'panel': (HOST_FILENAME, 'Darwin'), 'bot': (HOST_FILENAME, 'Darwin')}
 
 
@@ -197,7 +198,7 @@ def prepare_windows_hosts(project: Path) -> dict[str, Path]:
         return {}
     version = match[1]
     hashes = {name: _sha(path) for name, path in sources.items()}
-    fingerprint = hashlib.sha256(json.dumps({'schema': HOST_SCHEMA, 'version': version,
+    fingerprint = hashlib.sha256(json.dumps({'schema': HOST_SCHEMA, 'version': version, 'filename': HOST_FILENAME,
         'source': hashes, 'venv': _sha(config), 'icons': list(_PNG_ICONS)}, sort_keys=True).encode()).hexdigest()
     directory = venv / ('.darwin-host-' + fingerprint[:16])
     names = {filename for filename in sources if filename.endswith('.dll')} | {role[0] for role in ROLES.values()}
@@ -245,7 +246,7 @@ def normalize_base_executable() -> None:
     # CPython's venv discovery assumes the base executable shares its name.
     # A private Darwin host has a different name, so retain the real base
     # interpreter for packages which create another virtual environment.
-    names = {HOST_FILENAME, 'DarwinPanel.exe', 'DarwinBot.exe'}
+    names = {HOST_FILENAME, 'Darwin.exe', 'DarwinPanel.exe', 'DarwinBot.exe'}
     if os.name == 'nt' and Path(sys.executable).name in names:
         base = Path(sys.base_prefix) / 'python.exe'
         if base.is_file():

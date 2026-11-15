@@ -122,7 +122,7 @@ class BotRunner:
             command = [str(self._plain_python_path()), *command[1:]]
             options['env'] = dict(env, DARWIN_PLAIN_HOST='1')
             self.proc = subprocess.Popen(command, **options)
-            self._queue_line('Windows no pudo abrir Darwin.exe; se usa el intérprete habitual. El proceso aparecerá como Python.')
+            self._queue_line(f'Windows no pudo abrir {HOST_FILENAME}; se usa el intérprete habitual. El proceso aparecerá como Python.')
         self.exit_code = None
         self.state = "starting"
         self._ready_seen.clear()
