@@ -20,7 +20,6 @@ LAUNCHER = "INICIAR.bat"
 APP_MODULES = (
     "windows_host.py",
     "app_icon.py",
-    "resource_usage.py", "stress_runner.py", "stress_tab.py",
     "actualizador.py", "update_lock.py", "update_tab.py",
     "ap_client.py", "archipelago_webhost.py", "bootstrap_archipelago.py",
     "bot.py", "bot_runner.py", "bot_supervisor.py", "process_lifetime.py", "config.py", "darwin_panel.py",

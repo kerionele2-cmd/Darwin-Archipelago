@@ -8,7 +8,6 @@ No Discord login or executable code is started before containment is ready.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 import runpy
@@ -82,15 +81,12 @@ def release_owned_status(data_dir: Path, instance_id: str) -> None:
         pass  # the local bot is already stopped, even when Discord is unreachable
 
 
-def supervise(root: Path = ROOT, owner_stream=None, grace_seconds: float = STOP_GRACE_SECONDS, *, program: str = "bot") -> int:
+def supervise(root: Path = ROOT, owner_stream=None, grace_seconds: float = STOP_GRACE_SECONDS) -> int:
     # Hold this until cleanup and the offline notification finish, not merely
     # until the owning panel disappears. An updater must not race that shutdown.
-    if program not in {"bot", "stress"}:
-        raise ValueError("El programa supervisado no es válido.")
     with InstallationLease(root, "bot"):
         _require_complete_installation(root)
-        return (_supervise(root, owner_stream, grace_seconds) if program == "bot"
-                else _supervise(root, owner_stream, grace_seconds, program=program))
+        return _supervise(root, owner_stream, grace_seconds)
 
 
 def _require_complete_installation(root: Path) -> None:
@@ -111,8 +107,11 @@ def _require_complete_installation(root: Path) -> None:
     )
 
 
-def _supervise(root: Path, owner_stream, grace_seconds: float, *, program: str = "bot") -> int:
+def _supervise(root: Path, owner_stream, grace_seconds: float) -> int:
     from process_lifetime import BotProcessTree
+    if os.name == 'nt':
+        from windows_host import normalize_base_executable
+        normalize_base_executable()
 
     owner_stream = owner_stream if owner_stream is not None else sys.stdin.buffer
     owner_ended = threading.Event()
@@ -126,22 +125,7 @@ def _supervise(root: Path, owner_stream, grace_seconds: float, *, program: str =
         data_dir = (root / data_dir).resolve()
     instance_id = os.environ.get("DARWIN_MANAGED_INSTANCE_ID") or os.urandom(4).hex()
     environment = dict(os.environ, DARWIN_MANAGED_INSTANCE_ID=instance_id)
-    memory_budget = 0
-    if program == "stress":
-        from resource_usage import memory_sample
-        request_path = data_dir / "request.json"
-        if request_path.stat().st_size > 8192:
-            raise ValueError("La solicitud de prueba es demasiado grande.")
-        limit = json.loads(request_path.read_text(encoding="utf-8")).get("ram_percent")
-        if type(limit) is not int or not 50 <= limit <= 95:
-            raise ValueError("El límite de RAM no es válido.")
-        sample = memory_sample()
-        memory_budget = int(sample.available - sample.total * (1 - limit / 100))
-        if memory_budget < 128 * 2**20:
-            raise RuntimeError("No hay margen de RAM suficiente para iniciar esta prueba.")
-        if os.name == "nt":
-            environment["DARWIN_STRESS_JOB_LIMIT_BYTES"] = str(memory_budget)
-    tree = BotProcessTree(memory_budget) if memory_budget else BotProcessTree()
+    tree = BotProcessTree()
     child = None
     pump = None
     requested_stop = False
@@ -150,8 +134,6 @@ def _supervise(root: Path, owner_stream, grace_seconds: float, *, program: str =
             return 0
         options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
         command = [sys.executable, "-u", str(Path(__file__).resolve()), "--child", "--root", str(root)]
-        if program != "bot":
-            command += ["--program", program]
         child = subprocess.Popen(
             command,
             cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -194,12 +176,12 @@ def _supervise(root: Path, owner_stream, grace_seconds: float, *, program: str =
                 (data_dir / "stop.request").unlink(missing_ok=True)
             except OSError:
                 pass
-    if child is not None and program == "bot":
+    if child is not None:
         release_owned_status(data_dir, instance_id)
     return child.returncode if child is not None else 0
 
 
-def run_managed_child(root: Path = ROOT, *, program: str = "bot") -> int:
+def run_managed_child(root: Path = ROOT) -> int:
     # Fail closed if supervision never became ready, including a crash during
     # launch. Generators cannot escape the job during this initial handshake.
     if sys.stdin.buffer.readline() != START_MESSAGE:
@@ -217,9 +199,7 @@ def run_managed_child(root: Path = ROOT, *, program: str = "bot") -> int:
             os.killpg(os.getpgrp(), signal.SIGKILL)
 
     threading.Thread(target=orphan_guard, daemon=True).start()
-    if program not in {"bot", "stress"}:
-        raise ValueError("El programa supervisado no es válido.")
-    target = root / ("bot.py" if program == "bot" else "stress_runner.py")
+    target = root / 'bot.py'
     sys.argv = [str(target)]
     runpy.run_path(str(target), run_name="__main__")
     return 0
@@ -229,12 +209,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--child", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--program", choices=("bot", "stress"), default="bot")
     parser.add_argument("--grace-seconds", type=float, default=STOP_GRACE_SECONDS)
     args = parser.parse_args()
     try:
-        code = (run_managed_child(args.root, program=args.program) if args.child
-                else supervise(args.root, grace_seconds=args.grace_seconds, program=args.program))
+        code = (run_managed_child(args.root) if args.child
+                else supervise(args.root, grace_seconds=args.grace_seconds))
     except Exception as exc:
         notice(f"No se pudo proteger/iniciar Darwin: {exc}")
         code = 1

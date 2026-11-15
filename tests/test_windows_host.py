@@ -24,11 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ResourceDataTests(unittest.TestCase):
     def test_version_information_is_a_complete_native_block(self):
-        data = host.version_resource('Darwin Panel', 'DarwinPanel.exe', '1.5.5')
+        data = host.version_resource('Darwin', 'Darwin.exe', '1.5.6')
         length, value_length, kind = struct.unpack_from('<HHH', data)
         self.assertEqual((length, value_length, kind), (len(data), 52, 0))
-        self.assertIn('Darwin Panel\0'.encode('utf-16le'), data)
-        self.assertIn('DarwinPanel.exe\0'.encode('utf-16le'), data)
+        self.assertIn('Darwin\0'.encode('utf-16le'), data)
+        self.assertIn('Darwin.exe\0'.encode('utf-16le'), data)
         self.assertIn(struct.pack('<HH', 0x409, 1200), data)
 
     def test_icon_group_references_every_embedded_png(self):
@@ -54,7 +54,7 @@ class NativeWindowsHostTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix='Darwin prueba ñ ')
         self.addCleanup(directory.cleanup)
         self.project = Path(directory.name).resolve()
-        (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.5\n')
+        (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.6\n')
         venv.EnvBuilder(with_pip=False).create(self.project / '.venv')
         self.original = {path: host._sha(path) for path in (
             Path(sys.base_prefix) / 'python.exe', Path(sys.base_prefix) / 'pythonw.exe',
@@ -76,6 +76,16 @@ buffer=ctypes.create_unicode_buffer(32768)
 assert api.GetModuleFileNameW(None,buffer,len(buffer))
 data={'executable':sys.executable,'image':buffer.value,'prefix':sys.prefix,
       'base':sys.base_prefix,'base_executable':sys._base_executable,'version':list(sys.version_info[:2])}
+shell=ctypes.WinDLL('shell32')
+shell.GetCurrentProcessExplicitAppUserModelID.argtypes=[ctypes.POINTER(ctypes.c_void_p)]
+shell.GetCurrentProcessExplicitAppUserModelID.restype=ctypes.c_long
+identifier=ctypes.c_void_p()
+assert shell.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(identifier))==0
+data['app_id']=ctypes.wstring_at(identifier)
+ole=ctypes.WinDLL('ole32')
+ole.CoTaskMemFree.argtypes=[ctypes.c_void_p]
+ole.CoTaskMemFree.restype=None
+ole.CoTaskMemFree(identifier)
 if sys.argv[3]=='panel':
     import tkinter
     from app_icon import apply_window_icon,set_taskbar_identity
@@ -103,6 +113,14 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
         self.assertEqual(Path(data['base']), Path(sys.base_prefix))
         self.assertTrue(Path(data['base_executable']).is_file())
         self.assertEqual(data['version'], [3, 12])
+
+    def test_panel_and_bot_share_the_executable_name_description_and_application_id(self):
+        from app_icon import APP_USER_MODEL_ID
+        self.assertEqual(self.hosts['panel'], self.hosts['bot'])
+        self.assertEqual(self.hosts['panel'].name, 'Darwin.exe')
+        self.assertEqual(len(list(self.hosts['panel'].parent.glob('*.exe'))), 1)
+        self.assertEqual(self.probe('panel')['app_id'], APP_USER_MODEL_ID)
+        self.assertEqual(self.probe('bot')['app_id'], APP_USER_MODEL_ID)
 
     def test_panel_uses_the_native_darwin_image_and_tk_icons(self):
         data = self.probe('panel')
@@ -168,7 +186,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(data),encoding='utf-8')
             env=host.host_environment(os.environ), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
-            (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.6\n')
+            (self.project / 'VERSION.txt').write_text('Darwin Archipelago REMAKE 1.5.7\n')
             updated = host.prepare_windows_hosts(self.project)
             self.assertNotEqual(updated['bot'].parent, self.hosts['bot'].parent)
             self.assertEqual(host._sha(self.hosts['bot']), before)

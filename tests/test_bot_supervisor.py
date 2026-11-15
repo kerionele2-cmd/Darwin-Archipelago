@@ -57,8 +57,6 @@ class SupervisorProcessTests(unittest.TestCase):
         self.saved.parent.mkdir(parents=True)
         self.saved.write_bytes(b'{"event":{"name":"unchanged game"}}')
         (self.root / 'bot.py').write_text(FAKE_BOT)
-        (self.root / 'stress_runner.py').write_text(FAKE_BOT)
-        (self.data / 'request.json').write_text('{"ram_percent":95}')
         for name in ('bot_supervisor.py', 'process_lifetime.py', 'status_panel.py', 'update_lock.py'):
             shutil.copyfile(ROOT/name, self.root/name)
         (self.root/'.env').write_text(f'DISCORD_TOKEN=offline-fixture\nDATA_DIR={self.data}\nARCHIPELAGO_LOBBY_CHANNEL_ID=\n')
@@ -79,14 +77,12 @@ class SupervisorProcessTests(unittest.TestCase):
             if alive(pid):
                 os.kill(pid, signal.SIGKILL)
 
-    def launch(self, *, ignore_stop=False, program='bot'):
+    def launch(self, *, ignore_stop=False):
         environment = dict(self.environment, IGNORE_STOP='1' if ignore_stop else '')
         command = [
             sys.executable, '-u', str(ROOT/'bot_supervisor.py'), '--root', str(self.root),
             '--grace-seconds', '.3',
         ]
-        if program != 'bot':
-            command += ['--program', program]
         child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
         self.children.append(child)
         return child
@@ -135,19 +131,14 @@ class SupervisorProcessTests(unittest.TestCase):
         supervisor.wait(timeout=5)
         self.assert_stopped(records)
 
-    def test_lost_panel_pipe_stops_the_stress_worker_and_its_generator(self):
-        supervisor = self.launch(program='stress')
-        records = self.records()
-        supervisor.stdin.close()
-        self.assertEqual(supervisor.wait(timeout=8), 0)
-        self.assert_stopped(records)
-
-    def test_force_killing_stress_supervisor_reclaims_its_owned_process_group(self):
-        supervisor = self.launch(ignore_stop=True, program='stress')
-        records = self.records()
-        supervisor.kill()
-        supervisor.wait(timeout=5)
-        self.assert_stopped(records)
+    def test_retired_stress_mode_cannot_start_a_leftover_worker(self):
+        (self.root / 'stress_runner.py').write_text(FAKE_BOT)
+        result = subprocess.run([sys.executable, str(ROOT / 'bot_supervisor.py'),
+            '--root', str(self.root), '--program', 'stress'], env=self.environment,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.data / 'processes.json').exists())
+        self.assertEqual(self.saved.read_bytes(), b'{"event":{"name":"unchanged game"}}')
 
     def test_child_never_executes_bot_without_containment_handshake(self):
         child = subprocess.Popen([

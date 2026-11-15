@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 
-APP_USER_MODEL_ID = 'DarwinArchipelago.DesktopPanel'
+APP_USER_MODEL_ID = 'DarwinArchipelago.Desktop'
 
 # Embed PNGs so older code-only updaters can install the icon with this module.
 # ICON_DATA_START

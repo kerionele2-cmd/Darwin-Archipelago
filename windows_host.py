@@ -18,9 +18,9 @@ import sys
 import tempfile
 
 
-HOST_SCHEMA = 1
-ROLES = {'panel': ('DarwinPanel.exe', 'Darwin Panel'),
-         'bot': ('DarwinBot.exe', 'Darwin Bot')}
+HOST_SCHEMA = 2
+HOST_FILENAME = 'Darwin.exe'
+ROLES = {'panel': (HOST_FILENAME, 'Darwin'), 'bot': (HOST_FILENAME, 'Darwin')}
 
 
 def _align(value: bytes) -> bytes:
@@ -176,7 +176,7 @@ def _complete(directory: Path, fingerprint: str, names: set[str]) -> bool:
 
 
 def prepare_windows_hosts(project: Path) -> dict[str, Path]:
-    """Build a complete, verified pair of hosts or leave existing files intact."""
+    """Build one shared desktop/worker host, leaving existing files intact."""
     if os.name != 'nt' or sys.version_info[:2] != (3, 12) or sys.maxsize <= 2**32:
         return {}
     project = Path(project).resolve()
@@ -185,7 +185,7 @@ def prepare_windows_hosts(project: Path) -> dict[str, Path]:
     if not _plain(config) or venv.is_symlink() or venv.is_junction():
         return {}
     base = Path(sys.base_prefix)
-    sources = {name: base / name for name in ('python.exe', 'pythonw.exe', 'python312.dll')}
+    sources = {name: base / name for name in ('python.exe', 'python312.dll')}
     if not all(_plain(path) for path in sources.values()):
         return {}
     for name in ('python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
@@ -210,8 +210,8 @@ def prepare_windows_hosts(project: Path) -> dict[str, Path]:
             for name, source in sources.items():
                 if name.endswith('.dll'):
                     shutil.copyfile(source, staging / name)
-            for role, (filename, description) in ROLES.items():
-                shutil.copyfile(sources['pythonw.exe' if role == 'panel' else 'python.exe'], staging / filename)
+            for filename, description in set(ROLES.values()):
+                shutil.copyfile(sources['python.exe'], staging / filename)
                 _brand_copy(staging / filename, description, version)
             (staging / 'host.json').write_text(json.dumps({'schema': HOST_SCHEMA, 'fingerprint': fingerprint,
                 'files': {name: _sha(staging / name) for name in sorted(names)}}), encoding='utf-8')
@@ -245,10 +245,13 @@ def normalize_base_executable() -> None:
     # CPython's venv discovery assumes the base executable shares its name.
     # A private Darwin host has a different name, so retain the real base
     # interpreter for packages which create another virtual environment.
-    if os.name == 'nt' and Path(sys.executable).name in {item[0] for item in ROLES.values()}:
+    names = {HOST_FILENAME, 'DarwinPanel.exe', 'DarwinBot.exe'}
+    if os.name == 'nt' and Path(sys.executable).name in names:
         base = Path(sys.base_prefix) / 'python.exe'
         if base.is_file():
             sys._base_executable = str(base)
+        from app_icon import set_taskbar_identity
+        set_taskbar_identity()
 
 
 normalize_base_executable()

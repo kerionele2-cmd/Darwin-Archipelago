@@ -78,7 +78,7 @@ class App:
         set_taskbar_identity()
         self.root = tk.Tk()
         apply_window_icon(self.root)
-        self.root.title("Darwin Panel")
+        self.root.title("Darwin")
         self.root.geometry("980x700")
         self.root.minsize(760, 540)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -123,11 +123,6 @@ class App:
         from update_tab import UpdatesTab
         self.updates = UpdatesTab(self.updates_page, ROOT,
                                   can_install=self.can_install_update, install=self.install_update)
-        self.stress_page = ttk.Frame(self.tabs)
-        self.tabs.add(self.stress_page, text="Prueba de estrés")
-        from stress_tab import StressTab
-        self.stress = StressTab(self.stress_page, ROOT, sessions=lambda: tuple(self._sessions_by_key.values()),
-                                can_start=self.can_start_stress, data_dir=lambda: self.runner.data_dir, write_console=self.write)
         if self.updates.installation_issue:
             self.tabs.select(self.updates_page)
         self.render()
@@ -490,15 +485,14 @@ class App:
         label, color, sub = STATES[state]
         self.badge.configure(text=label, bg=color)
         self.subtitle.configure(text=sub)
-        stress_busy = self.stress_busy()
-        self.btn_on.configure(state="normal" if state == "off" and not stress_busy else "disabled")
+        self.btn_on.configure(state="normal" if state == "off" else "disabled")
         self.btn_off.configure(state="normal" if state in {"on", "starting"} else "disabled")
-        self.btn_settings.configure(state="normal" if state == "off" and self._pending_action is None and not stress_busy else "disabled")
+        self.btn_settings.configure(state="normal" if state == "off" and self._pending_action is None else "disabled")
         self._update_action_controls()
 
     # ---- acciones ----
     def configure_installation(self) -> None:
-        if self.runner.running or self.stopping or self._pending_action is not None or self.stress_busy():
+        if self.runner.running or self.stopping or self._pending_action is not None:
             messagebox.showinfo("Configuración", "Apaga el bot antes de cambiar su configuración.")
             return
         from iniciar_darwin import configurar
@@ -518,9 +512,6 @@ class App:
 
     def turn_on(self) -> None:
         if getattr(self, "_update_restarting", False):
-            return
-        if self.stress_busy():
-            messagebox.showinfo("Prueba de estrés", "Detén la prueba antes de encender el bot.")
             return
         try:
             self.runner.start()
@@ -572,8 +563,6 @@ class App:
     def tick(self) -> None:
         if hasattr(self, "updates"):
             self.updates.tick()
-        if hasattr(self, "stress"):
-            self.stress.tick()
         self._apply_action_updates()
         self._poll_session_action()
         self._apply_session_updates()
@@ -603,15 +592,7 @@ class App:
     def can_install_update(self) -> bool:
         return (not self.runner.running and not self.stopping
                 and self._pending_action is None and not self._configuring
-                and not self._closing and not self._update_restarting and not self.stress_busy())
-
-    def stress_busy(self) -> bool:
-        stress = getattr(self, "stress", None)
-        return stress is not None and (stress.running or stress.stopping)
-
-    def can_start_stress(self) -> bool:
-        return (not self.runner.running and not self.stopping and self._pending_action is None
-                and not self._configuring and not self._closing and not self._update_restarting)
+                and not self._closing and not self._update_restarting)
 
     def install_update(self) -> None:
         if not self.can_install_update():
@@ -640,13 +621,6 @@ class App:
         self._closing = True
         if hasattr(self, "updates"):
             self.updates.closed = True
-        if hasattr(self, "stress"):
-            if not self.stress.stop_and_wait():
-                self._closing = False
-                self.updates.closed = False
-                messagebox.showerror("Prueba de estrés", "No pude detener la prueba. El panel seguirá abierto para intentarlo otra vez.")
-                return
-            self.stress.closed = True
         if self.runner.running:
             self.badge.configure(text="APAGANDO…", bg="#d68910")
             self.root.update_idletasks()
@@ -654,8 +628,6 @@ class App:
                 self._closing = False
                 if hasattr(self, "updates"):
                     self.updates.closed = False
-                if hasattr(self, "stress"):
-                    self.stress.closed = False
                 messagebox.showerror("Darwin Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
                 self.render()
                 return
@@ -668,7 +640,5 @@ class App:
         finally:
             # Covers destroy(), a closed main loop and exceptions that bypass
             # WM_DELETE_WINDOW. Hard process termination is covered by the pipe.
-            if hasattr(self, "stress"):
-                self.stress.stop_and_wait()
             if self.runner.running and self.runner.stop():
                 self._announce_off()
