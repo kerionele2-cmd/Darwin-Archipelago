@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Darwin pasa a llamarse Farol: panel, configuración, avisos, consola, actualizaciones y proceso FarolArchipelago.exe con el icono del farol. Conserva partidas y configuración, un solo grupo en Windows y el apagado al cerrar. No registra actividad ni superposición en Discord. Retira las entradas manuales antiguas desde Discord; su detección la controla ese cliente. El perfil de la cuenta del bot se cambia en Developer Portal.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.6.0-1f71fbbc31a1.zip",
+  "notes": "Bienvenida personalizada: muestra el farol, tu nombre de operador y Farol se está iniciando. Usa INICIAR.vbs para abrir sin CMD; el ZIP manual incluye ese acceso, que debe copiarse junto al inicio anterior. El .bat compatible entrega el arranque a Python sin consola y termina enseguida, aunque Windows puede mostrar un destello inicial. La preparación no bloquea la ventana; cerrarla cancela sus procesos y no enciende el bot. Se conservan partidas, permisos y configuración.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.1-c1fa345ce573.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "1f71fbbc31a1b83cffc48c4694c3f0447ea6c197aad8af6fe55785ce44507a3b",
-  "size": 264781,
-  "version": "1.6.0"
+  "sha256": "c1fa345ce57341ac344ea941e7b55fce3ab3b09903020db2645f53ab7612d36d",
+  "size": 268383,
+  "version": "1.6.1"
 }
