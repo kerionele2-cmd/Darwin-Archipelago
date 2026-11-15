@@ -73,12 +73,12 @@ En el formulario de creación, **Hora local (24 h o AM/PM)** acepta tanto `14:00
 Descarga [Farol organizado](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_organizado.zip) y extrae el ZIP en una carpeta nueva. Su primera capa contiene únicamente:
 
 ```text
-INICIAR.vbs
+Farol.exe
 Farol/
 ```
 
 1. Necesitas **Python 3.12 de 64 bits** con su launcher de Windows y **Git** para la primera instalación de las dependencias oficiales.
-2. Abre **INICIAR.vbs**. Prepara las dependencias la primera vez y después abre Farol Panel.
+2. Abre **Farol.exe**. Prepara las dependencias la primera vez y después abre Farol Panel.
 3. Si ya usabas el bot, apaga la copia anterior y pulsa **Importar instalación anterior**. Selecciona la carpeta donde estaba el programa, sin buscar archivos individuales. Se copian la configuración y los datos, incluido el permiso de propietario de las salas, y se ajustan las rutas de las seeds. La instalación anterior se conserva intacta; no se sobrescribe un destino que ya tenga datos o configuración activa.
 4. Para una instalación nueva, introduce el token, los IDs y tu nombre en el formulario. También puedes editar esos datos con **Configuración** mientras el bot está apagado.
 5. En Discord Developer Portal activa **Intención de contenido de mensajes** y en el panel pulsa **ENCENDER**.
@@ -93,9 +93,11 @@ El panel y el bot comparten **Farol** en Windows: el mismo ejecutable `FarolArch
 
 Desde **1.6.2**, la bienvenida permanece visible **al menos dos segundos** y continúa abierta si la preparación tarda más. Muestra el farol, **Bienvenido, tu nombre** y **Farol se está iniciando...**, usando el nombre de operador guardado. Después abre el panel; el bot se enciende con **ENCENDER**. Cerrar la bienvenida cancela el arranque incluso cuando la preparación ya terminó.
 
-Al actualizar y abrir el panel en Windows, Farol prepara **INICIAR.vbs** en la primera capa y guarda el antiguo **INICIAR.bat** reconocido dentro de `inicio_anterior/`, en la carpeta del programa. Así queda un solo acceso visible. El respaldo conserva los bytes originales; las carpetas de partidas, permisos, configuración y Python se mantienen en su sitio. El acceso conserva la instalación que se estaba usando, incluso si hay carpetas Farol y Darwin a la vez.
+Desde **1.6.3**, el acceso principal es **Farol.exe**, una aplicación de Windows con el icono del farol. Se abre directamente con doble clic, sin depender de la asociación de archivos `.vbs` ni abrir CMD.
 
-Los accesos personalizados y las copias de desarrollo con Git se conservan sin reorganizar. En esas copias, abre **INICIAR.vbs**. Windows crea una consola al ejecutar cualquier `.bat`; ese acceso se conserva únicamente como compatibilidad dentro de `Farol/` o en el respaldo.
+Al actualizar y abrir el panel en Windows, Farol prepara **Farol.exe** en la primera capa y guarda los antiguos **INICIAR.vbs** e **INICIAR.bat** reconocidos dentro de `inicio_anterior/`, en la carpeta del programa. Así queda un solo acceso visible. El respaldo conserva los bytes originales; las carpetas de partidas, permisos, configuración y Python se mantienen en su sitio. El acceso conserva la instalación que se estaba usando, incluso si hay carpetas Farol y Darwin a la vez.
+
+Los accesos personalizados y las copias de desarrollo con Git se conservan sin reorganizar. En esas copias también puedes abrir **Farol.exe**. Los scripts antiguos se conservan como compatibilidad dentro de `Farol/` o en el respaldo.
 
 La preparación sigue respondiendo y sus procesos se detienen al cancelar. Los errores aparecen en una ventana y guardan un registro local en `.updates/startup.log`. Los comandos de preparación y los arranques del panel usan las opciones de Windows que evitan ventanas de consola.
 
@@ -109,9 +111,11 @@ El nombre de la cuenta del bot y de su aplicación en Discord se cambia desde [D
 
 ### Actualizar una instalación anterior
 
-En **Actualizaciones → Buscar ahora**, descarga la versión nueva, apaga el bot y pulsa **Instalar y abrir el panel**. Se mantienen las partidas, YAML/APWorld, salas, permisos, `.env`, `data` y el entorno instalado. La carpeta existente puede seguir llamándose `Darwin`; no necesitas renombrarla ni mover sus datos. `INICIAR.vbs` admite instalaciones dentro de `Farol`, de `Darwin` y con archivos sueltos.
+En **Actualizaciones → Buscar ahora**, descarga la versión nueva, apaga el bot y pulsa **Instalar y abrir el panel**. Se mantienen las partidas, YAML/APWorld, salas, permisos, `.env`, `data` y el entorno instalado. La carpeta existente puede seguir llamándose `Darwin`; no necesitas renombrarla ni mover sus datos. `Farol.exe` admite instalaciones dentro de `Farol`, de `Darwin` y con archivos sueltos.
 
-Para reemplazar archivos a mano, descarga [Farol 1.6.2](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_inicio_1.6.2.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
+Si Windows te pide elegir una aplicación para abrir `.vbs`, descarga el [acceso Farol.exe](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_acceso_1.6.3.zip). Extrae `Farol.exe` junto a tu acceso antiguo y ábrelo. Funciona con la instalación existente y lee la selección de carpeta del acceso anterior sin ejecutarlo. Después puedes instalar 1.6.3 desde el panel para respaldar los accesos antiguos.
+
+Para reemplazar archivos a mano, descarga [Farol 1.6.3](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_inicio_1.6.3.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Copia también `Farol.exe` a la primera capa, junto al acceso antiguo. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
 
 Los nombres internos de algunos módulos, variables, botones persistentes y paquetes automáticos se conservan para que las versiones anteriores puedan actualizarse y las partidas sigan funcionando. El repositorio conserva su dirección de GitHub. No se recupera la prueba de estrés.
 
@@ -127,7 +131,7 @@ Abre **Actualizaciones → Conectar GitHub**. El repositorio es privado: necesit
 
 Si al pulsar **Conectar GitHub** no se abre ninguna ventana, desde 1.5.3 Farol busca Git también en las carpetas habituales de Windows y utiliza Git Credential Manager si está instalado pero no figura como gestor de acceso. El inicio de sesión solicitado desde el panel usa el navegador; las búsquedas automáticas se mantienen sin interacción. El aviso distingue entre Git ausente, gestor ausente, cancelación, fallo de red y cuenta sin acceso al repositorio. Si falta Git o su gestor, instala [Git para Windows](https://git-scm.com/download/win) incluyendo **Git Credential Manager**. Para reparar una copia que todavía muestra el aviso genérico, usa primero el [ZIP manual de conexión](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/conexion_github_1.5.3.zip), con el bot y el panel cerrados.
 
-La opción **Buscar y descargar actualizaciones automáticamente** está activada por defecto. Farol busca al abrir el panel y después cada hora. Descarga las versiones nuevas en segundo plano y las instala la próxima vez que abras **INICIAR.vbs**, cuando el panel y el bot estén cerrados. Una descarga no apaga el bot ni interrumpe una generación. Después de instalar, el panel se abre con Farol apagado; tú decides cuándo encenderlo.
+La opción **Buscar y descargar actualizaciones automáticamente** está activada por defecto. Farol busca al abrir el panel y después cada hora. Descarga las versiones nuevas en segundo plano y las instala la próxima vez que abras **Farol.exe**, cuando el panel y el bot estén cerrados. Una descarga no apaga el bot ni interrumpe una generación. Después de instalar, el panel se abre con Farol apagado; tú decides cuándo encenderlo.
 
 También puedes pulsar **Buscar ahora** y, cuando haya una versión descargada y el bot esté apagado, **Instalar y abrir el panel**. Si desactivas la opción automática, las búsquedas y la instalación desde esos botones siguen disponibles.
 
@@ -140,6 +144,8 @@ Si una copia 1.4.0 o 1.4.1 en Windows vuelve a abrirse con la misma versión des
 Este mecanismo actualiza el código de Farol. Si una versión necesita cambiar Python, las dependencias o el runtime de Archipelago, el panel indicará que debes usar la instalación completa. Un fallo de conexión permite seguir usando la versión instalada y volver a buscar más tarde.
 
 ### Publicar una versión nueva
+
+El código del acceso nativo está en `desktop/windows_entry.c`. Para reconstruirlo, usa Windows con las herramientas de compilación C++ de Visual Studio, el SDK de Windows y Python 3.12, y ejecuta `./desktop/build_entry.ps1` en PowerShell. Genera `Farol.exe` y `launcher_assets.py`, que permite instalar el acceso desde las actualizaciones de código. El flujo `windows-host.yml` compila y prueba los accesos en Windows antes de guardar ambos archivos como artefacto. Los usuarios descargan el ejecutable preparado.
 
 Desde el repositorio de desarrollo, actualiza el número de `VERSION.txt` y ejecuta con Python 3.12:
 

@@ -1,0 +1,33 @@
+FAROL 1.6.3 — ABRIR CON DOBLE CLIC
+
+El nuevo acceso es Farol.exe, con el icono del farol. Se abre sin elegir
+una aplicación para archivos .vbs y sin abrir una ventana de CMD.
+
+SOLO CAMBIAR EL ACCESO DE TU INSTALACIÓN ACTUAL
+1. Descarga Farol_acceso_1.6.3.zip y extrae Farol.exe junto a tu acceso
+   INICIAR.vbs o INICIAR.bat actual. No lo abras dentro del ZIP.
+2. Abre Farol.exe. Conserva la instalación que estabas usando.
+3. En Actualizaciones pulsa Buscar ahora. Apaga el bot y pulsa
+   Instalar y abrir el panel para instalar 1.6.3.
+Al abrir el panel actualizado, los accesos antiguos reconocidos se guardan
+en inicio_anterior, dentro de la carpeta del programa. Queda Farol.exe
+como acceso principal. Los respaldos conservan los archivos completos.
+
+REEMPLAZAR LOS ARCHIVOS A MANO CON ESTE ZIP COMPLETO DE ACTUALIZACIÓN
+1. Apaga el bot y cierra las ventanas del panel.
+2. Extrae Farol_inicio_1.6.3.zip en una carpeta temporal.
+3. Copia EL CONTENIDO de Farol dentro de tu carpeta actual del programa,
+   donde están bot.py y data. Esa carpeta puede seguir llamándose Darwin.
+4. Acepta reemplazar. Evita crear otra instalación dentro de la existente.
+5. Copia Farol.exe junto al acceso antiguo y abre Farol.exe.
+
+La bienvenida muestra tu nombre y permanece visible al menos dos segundos.
+Si preparar Farol tarda más, sigue abierta hasta terminar. Cerrar esa
+ventana cancela el arranque. El bot se enciende con ENCENDER en el panel.
+
+Los accesos personalizados y las copias de desarrollo con Git se conservan
+sin reorganizar. Las instalaciones Farol, Darwin y con archivos sueltos
+siguen siendo compatibles. No hace falta renombrar carpetas.
+
+No se cambian .env, data, .venv, Archipelago, permisos_discord.json, partidas,
+salas, YAML ni APWorld. No hay que moverlos ni borrarlos.
