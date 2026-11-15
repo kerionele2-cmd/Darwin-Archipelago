@@ -42,10 +42,17 @@ class NativeEntryWindowsTests(unittest.TestCase):
             (app/'iniciar_darwin.py').write_text('''
 import ctypes,json,os,sys
 from pathlib import Path
-ctypes.windll.kernel32.GetConsoleWindow.restype=ctypes.c_void_p
+api=ctypes.windll.kernel32
+api.GetConsoleWindow.restype=ctypes.c_void_p
+api.GetStdHandle.argtypes=[ctypes.c_ulong]
+api.GetStdHandle.restype=ctypes.c_void_p
+api.GetConsoleMode.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_ulong)]
+def console_stream(kind):
+    mode=ctypes.c_ulong()
+    return bool(api.GetConsoleMode(api.GetStdHandle(kind),ctypes.byref(mode)))
 Path(__file__).with_name('launched.json').write_text(json.dumps({
- 'args':sys.argv[1:],'console':ctypes.windll.kernel32.GetConsoleWindow(),
- 'pid':os.getpid(),'parent':os.getppid(),'terminal':[os.isatty(i) for i in (0,1,2)]}))
+ 'args':sys.argv[1:],'console':api.GetConsoleWindow(),
+ 'pid':os.getpid(),'parent':os.getppid(),'console_streams':[console_stream(i) for i in (-10,-11,-12)]}))
 ''',encoding='utf-8')
             if ambiguous:
                 other=base/'Farol'
@@ -65,7 +72,9 @@ Path(__file__).with_name('launched.json').write_text(json.dumps({
             data=json.loads(target.read_text())
             self.assertEqual(data['args'],['--welcome'])
             self.assertFalse(data['console'])
-            self.assertEqual(data['terminal'],[False,False,False])
+            # Windows CRT also calls NUL a tty; GetConsoleMode distinguishes
+            # the harmless NUL streams from an actual inherited console.
+            self.assertEqual(data['console_streams'],[False,False,False])
             api=ctypes.WinDLL('kernel32',use_last_error=True)
             api.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
             api.OpenProcess.restype=wintypes.HANDLE
