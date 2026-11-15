@@ -9,10 +9,16 @@ if not exist "%FAROL_APP_DIR%\iniciar_darwin.py" (
   pause
   exit /b 1
 )
-if exist "%FAROL_APP_DIR%\.venv\Scripts\python.exe" (
-  "%FAROL_APP_DIR%\.venv\Scripts\python.exe" "%FAROL_APP_DIR%\iniciar_darwin.py"
+if exist "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" (
+  start "" /b "%FAROL_APP_DIR%\.venv\Scripts\pythonw.exe" "%FAROL_APP_DIR%\iniciar_darwin.py" --welcome
 ) else (
-  py -3.12 "%FAROL_APP_DIR%\iniciar_darwin.py"
+  where /q pyw.exe
+  if errorlevel 1 (
+    echo Instala Python 3.12 de 64 bits con el launcher de Windows.
+    pause
+    exit /b 1
+  )
+  start "" /b pyw.exe -3.12 "%FAROL_APP_DIR%\iniciar_darwin.py" --welcome
 )
 if errorlevel 1 (
   echo.

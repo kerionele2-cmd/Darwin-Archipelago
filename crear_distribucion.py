@@ -16,8 +16,9 @@ from runtime_common import REQUIRED_ARCHIPELAGO_RUNTIME_FILES
 
 ROOT = Path(__file__).resolve().parent
 APP_DIRECTORY = "Farol"
-LAUNCHER = "INICIAR.bat"
+LAUNCHER = "INICIAR.vbs"
 APP_MODULES = (
+    "startup_ui.py",
     "windows_host.py",
     "app_icon.py",
     "actualizador.py", "update_lock.py", "update_tab.py",
@@ -29,7 +30,7 @@ APP_MODULES = (
     "readiness.py", "rom_requirements_runner.py", "runtime_common.py",
     "session_actions.py", "session_overview.py", "status_panel.py", "storage.py",
 )
-REQUIRED_ROOT_FILES = (LAUNCHER, ".env.example", "requirements.txt", "Diagnosticar_salas.bat", *APP_MODULES)
+REQUIRED_ROOT_FILES = (LAUNCHER, "INICIAR.bat", ".env.example", "requirements.txt", "Diagnosticar_salas.bat", *APP_MODULES)
 ROM_SUFFIXES = frozenset({
     ".z64", ".n64", ".v64", ".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba",
     ".nds", ".3ds", ".iso", ".cia", ".gcm", ".wbfs", ".rvz", ".nsp", ".xci",
@@ -151,7 +152,7 @@ def main() -> None:
     result = empaquetar(args.origen, args.salida)
     print(f"Distribucion preparada: {result}")
     print(f"Tamano del ZIP: {result.stat().st_size / 1048576:.1f} MiB")
-    print("Contenido visible: INICIAR.bat y carpeta Farol.")
+    print("Contenido visible: INICIAR.vbs y carpeta Farol.")
     print("No incluye credenciales, sesiones, ROMs ni entornos virtuales.")
 
 

@@ -453,9 +453,16 @@ def main(argv=None) -> int:
     parser.add_argument('--check', action='store_true', help='Comprobar dependencias sin abrir ni conectar el bot.')
     parser.add_argument('--preparar', action='store_true', help='Preparar dependencias sin abrir el panel.')
     parser.add_argument('--panel', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--welcome', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--desktop-worker', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--importar', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--destino', type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.desktop_worker is not None:
+        if _update_recovery_pending():
+            raise RuntimeError('Hay una actualización interrumpida. Abre Farol normalmente para recuperarla.')
+        from startup_ui import prepare_worker
+        return prepare_worker(ROOT, args.desktop_worker)
     if args.importar is not None:
         try:
             report = importar_instalacion(args.importar, args.destino)
@@ -471,7 +478,30 @@ def main(argv=None) -> int:
     if args.preparar:
         preparar_entorno(ROOT)
         return 0
+    if os.name == 'nt' and not args.panel and not args.welcome:
+        # Older INICIAR.bat copies can immediately release their console too.
+        gui = python_del_entorno(ROOT).with_name('pythonw.exe')
+        if not gui.is_file():
+            gui = Path(sys.executable).with_name('pythonw.exe')
+        if gui.is_file() and Path(sys.executable).name.casefold() != 'pythonw.exe':
+            environment = dict(os.environ)
+            for name in ('__PYVENV_LAUNCHER__', 'PYTHONEXECUTABLE'):
+                environment.pop(name, None)
+            subprocess.Popen([str(gui), str(ROOT / 'iniciar_darwin.py'), '--welcome'],
+                             cwd=ROOT, env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
+            return 0
+        args.welcome = True
     _apply_startup_update(original_args)
+    if args.welcome:
+        from update_lock import InstallationLease
+        with InstallationLease(ROOT, 'panel'):
+            from startup_ui import welcome
+            command = welcome(ROOT)
+        # The real panel acquires its lease after the welcome releases it.
+        if command is not None:
+            python, native = command
+            _launch_panel(python, native=native)
+        return 0
     if args.panel:
         return _run_panel()
     preparar_entorno(ROOT)
@@ -491,7 +521,7 @@ if __name__ == '__main__':
         raise SystemExit(main())
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         message = 'No se pudo abrir Farol. ' + str(exc)
-        if '--panel' in sys.argv:
+        if '--panel' in sys.argv or '--welcome' in sys.argv or sys.stdout is None:
             import tkinter.messagebox
             tkinter.messagebox.showerror('Farol', message)
         else:
