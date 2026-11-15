@@ -242,6 +242,7 @@ Path('console.json').write_text(json.dumps({'console':ctypes.windll.kernel32.Get
 '''
             bootstrap.run([sys.executable,'-c',script],cwd=root)
             self.assertFalse(json.loads((root/'console.json').read_text())['console'])
+            (root/'console.json').unlink()
             (root/'bootstrap_archipelago.py').write_text(script,encoding='utf-8')
             with patch.object(launcher,'entorno_disponible',side_effect=[False,True]), \
                     patch.object(launcher.shutil,'which',return_value='offline-git-fixture'):

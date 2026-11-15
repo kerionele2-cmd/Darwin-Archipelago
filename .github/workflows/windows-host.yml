@@ -14,6 +14,7 @@ on:
       - desktop_entry.py
       - bootstrap_archipelago.py
       - INICIAR.vbs
+      - INICIAR.bat
       - tests/test_startup_welcome.py
       - tests/test_desktop_entry.py
       - runtime_common.py
