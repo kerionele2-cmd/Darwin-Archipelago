@@ -13,7 +13,7 @@ class DesktopEntryTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='farol-entry-')
         self.addCleanup(directory.cleanup)
-        self.base = Path(directory.name)
+        self.base = Path(directory.name).resolve()
 
     def app(self, folder='Farol'):
         root = self.base / folder if folder else self.base
