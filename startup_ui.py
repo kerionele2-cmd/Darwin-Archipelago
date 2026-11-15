@@ -15,6 +15,29 @@ import threading
 START = b"FAROL_PREPARE\n"
 
 
+def _watch_parent() -> None:
+    # A daemon blocked on sys.stdin.buffer holds its BufferedReader lock and
+    # can abort CPython during shutdown. Read a private raw descriptor instead;
+    # the CLI worker exits immediately after preparing its result.
+    descriptor = os.dup(sys.stdin.fileno())
+    os.set_inheritable(descriptor, False)
+
+    def parent_closed():
+        try:
+            while os.read(descriptor, 4096):
+                pass
+        except OSError:
+            return
+        finally:
+            os.close(descriptor)
+        if os.name == 'posix':
+            os.killpg(os.getpgrp(), signal.SIGKILL)
+        else:
+            os._exit(1)  # Windows Job also closes all installer descendants.
+
+    threading.Thread(target=parent_closed, daemon=True).start()
+
+
 def operator_name(root: Path) -> str:
     value = os.environ.get('OPERATOR_NAME')
     if value is None:
@@ -34,14 +57,7 @@ def prepare_worker(root: Path, result_path: Path) -> int:
     if sys.stdin.buffer.readline() != START:
         return 1
 
-    def parent_closed():
-        sys.stdin.buffer.read()
-        if os.name == 'posix':
-            os.killpg(os.getpgrp(), signal.SIGKILL)
-        else:
-            os._exit(1)  # Windows Job also closes all installer descendants.
-
-    threading.Thread(target=parent_closed, daemon=True).start()
+    _watch_parent()
     try:
         from iniciar_darwin import preparar_entorno, python_del_entorno
         preparar_entorno(root)

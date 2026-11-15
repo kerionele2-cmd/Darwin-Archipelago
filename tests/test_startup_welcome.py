@@ -52,11 +52,61 @@ class WelcomeTests(unittest.TestCase):
         result = self.root / 'result.json'
         native = self.root / 'FarolArchipelago.exe'
         with patch.object(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(startup_ui.START))), \
-                patch('startup_ui.threading.Thread'), patch.object(launcher, 'preparar_entorno') as setup, \
+                patch('startup_ui._watch_parent'), patch.object(launcher, 'preparar_entorno') as setup, \
                 patch('windows_host.desktop_python', return_value=native):
             self.assertEqual(startup_ui.prepare_worker(self.root, result), 0)
         setup.assert_called_once_with(self.root)
         self.assertEqual(json.loads(result.read_text()), {'python':str(native), 'native':True})
+
+    def real_worker(self, cancel):
+        from process_lifetime import BotProcessTree
+        result = self.root / 'worker-result.json'
+        code = '''import sys,types,time
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import startup_ui
+setup=types.ModuleType('iniciar_darwin')
+setup.preparar_entorno=lambda root: time.sleep(60 if sys.argv[3]=='cancel' else 0)
+setup.python_del_entorno=lambda root: Path(sys.executable)
+sys.modules['iniciar_darwin']=setup
+sys.modules['windows_host']=types.SimpleNamespace(desktop_python=lambda *args: None)
+raise SystemExit(startup_ui.prepare_worker(Path(sys.argv[2]).parent,Path(sys.argv[2])))
+'''
+        options = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session':True}
+        tree = BotProcessTree()
+        process = None
+        try:
+            process = subprocess.Popen([sys.executable,'-u','-c',code,str(ROOT),str(result),
+                                        'cancel' if cancel else 'ready'],
+                                       stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,**options)
+            tree.attach(process)
+            process.stdin.write(startup_ui.START)
+            process.stdin.flush()
+            if cancel:
+                process.stdin.close()
+            process.wait(timeout=6)
+            if cancel:
+                self.assertNotEqual(process.returncode,0)
+                self.assertFalse(result.exists())
+            else:
+                self.assertEqual(process.returncode,0,process.stderr.read().decode())
+                self.assertFalse(json.loads(result.read_text())['native'])
+        finally:
+            tree.close()
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+                if not process.stdin.closed:
+                    process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
+
+    def test_real_worker_exits_cleanly_while_its_parent_pipe_remains_open(self):
+        self.real_worker(False)
+
+    def test_real_worker_cancels_preparation_when_the_parent_pipe_closes(self):
+        self.real_worker(True)
 
     def test_welcome_holds_the_installation_lease_and_releases_it_before_the_panel(self):
         events = []
