@@ -63,7 +63,7 @@ if errorlevel 1 exit /b 1
 cd /d "$entryOutput"
 rc /nologo /fo entry.res entry.rc
 if errorlevel 1 exit /b 1
-cl /nologo /W4 /WX /O2 /MT /DUNICODE /D_UNICODE /utf-8 /Brepro "$entrySource" entry.res /Fe:Farol.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO user32.lib
+cl /nologo /W4 /WX /O2 /MT /DUNICODE /D_UNICODE /utf-8 /Brepro "$entrySource" entry.res /Fe:Farol.exe /link /Brepro /SUBSYSTEM:WINDOWS /MANIFEST:NO user32.lib
 exit /b %errorlevel%
 "@ | Set-Content -Encoding ascii $entryBuild
 & cmd.exe /d /c $entryBuild

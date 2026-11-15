@@ -54,8 +54,9 @@ def _owned_batch(path: Path) -> bool:
 
 
 def _owned_native(path: Path) -> bool:
-    from launcher_assets import HASHES
-    return _plain(path) and hashlib.sha256(path.read_bytes()).hexdigest() in HASHES.values()
+    import launcher_assets
+    recognized=getattr(launcher_assets,'RECOGNIZED_HASHES',launcher_assets.HASHES.values())
+    return _plain(path) and hashlib.sha256(path.read_bytes()).hexdigest() in recognized
 
 
 def install_entry(root: Path) -> Path | None:

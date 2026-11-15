@@ -1,6 +1,7 @@
 """Package CI-built native launchers as verified assets for code-only updates."""
 from pathlib import Path
 import base64
+import ast
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -25,6 +26,15 @@ api.UpdateResourceW.restype = wintypes.BOOL
 api.EndUpdateResourceW.argtypes = [wintypes.HANDLE,wintypes.BOOL]
 api.EndUpdateResourceW.restype = wintypes.BOOL
 assets = {'auto':base.read_bytes()}
+recognized=set()
+previous=root/'launcher_assets.py'
+if previous.exists():
+    for node in ast.parse(previous.read_text(encoding='utf-8')).body:
+        if isinstance(node,ast.Assign):
+            names={target.id for target in node.targets if isinstance(target,ast.Name)}
+            if names.intersection({'HASHES','RECOGNIZED_HASHES'}):
+                value=ast.literal_eval(node.value)
+                recognized.update(value.values() if isinstance(value,dict) else value)
 for name, mode in (('Farol',1),('Darwin',2),('flat',3)):
     target = output / ('layout-'+name+'.exe')
     shutil.copyfile(base,target)
@@ -38,6 +48,8 @@ for name, mode in (('Farol',1),('Darwin',2),('flat',3)):
     if not api.EndUpdateResourceW(handle,False): raise ctypes.WinError(ctypes.get_last_error())
     assets[name] = target.read_bytes()
 hashes = {name:hashlib.sha256(data).hexdigest() for name,data in assets.items()}
+recognized.update(hashes.values())
+assert all(len(digest)==64 and all(c in '0123456789abcdef' for c in digest) for digest in recognized)
 assert all(0<len(data)<2*1024*1024 for data in assets.values())
 for data in assets.values():
     pe=struct.unpack_from('<I',data,0x3c)[0]
@@ -56,7 +68,7 @@ import lzma
 import zipfile
 
 '''
-module+='HASHES = '+repr(hashes)+'\n\n_BUNDLE = (\n'+''.join('    '+repr(line)+'\n' for line in textwrap.wrap(encoded,100))+')\n'
+module+='HASHES = '+repr(hashes)+'\nRECOGNIZED_HASHES = '+repr(tuple(sorted(recognized)))+'\n\n_BUNDLE = (\n'+''.join('    '+repr(line)+'\n' for line in textwrap.wrap(encoded,100))+')\n'
 module+='''
 def launcher_bytes(layout):
     expected=HASHES[layout]
