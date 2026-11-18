@@ -115,7 +115,7 @@ En **Actualizaciones → Buscar ahora**, descarga la versión nueva, apaga el bo
 
 Si Windows te pide elegir una aplicación para abrir `.vbs`, descarga el [acceso Farol.exe](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_acceso_1.6.3.zip). Extrae `Farol.exe` junto a tu acceso antiguo y ábrelo. Funciona con la instalación existente y lee la selección de carpeta del acceso anterior sin ejecutarlo. Después puedes instalar 1.6.3 desde el panel para respaldar los accesos antiguos.
 
-Para reemplazar archivos a mano, descarga [Farol 1.6.3](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_inicio_1.6.3.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Copia también `Farol.exe` a la primera capa, junto al acceso antiguo. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
+Para reemplazar archivos a mano, descarga [Farol 1.6.4](https://github.com/kerionele2-cmd/Darwin-Archipelago/raw/refs/heads/main/actualizaciones/Farol_proteccion_1.6.4.zip). Apaga el bot y cierra el panel. Copia **el contenido** de `Farol` del ZIP sobre tu carpeta actual, junto a `bot.py`, aceptando reemplazar. Copia también `Farol.exe` a la primera capa, junto al acceso antiguo. Conserva tus archivos privados. Si tu carpeta aún se llama `Darwin`, copia ahí el contenido; evita crear otra instalación vacía dentro de ella.
 
 Los nombres internos de algunos módulos, variables, botones persistentes y paquetes automáticos se conservan para que las versiones anteriores puedan actualizarse y las partidas sigan funcionando. El repositorio conserva su dirección de GitHub. No se recupera la prueba de estrés.
 
@@ -157,7 +157,19 @@ El comando prepara un ZIP con los módulos de Farol, un ZIP para la primera actu
 
 Confirma y publica juntos el código, `actualizaciones/update.json`, el paquete correspondiente dentro de `actualizaciones/paquetes/` y `actualizaciones/actualizaciones_automaticas.zip` en la rama `main`. El manifiesto solo debe anunciar un paquete ya completo. Si cambias las dependencias, Python o Archipelago, prepara también una distribución completa para las instalaciones que no sean compatibles con la actualización de código.
 
-La herramienta de prueba de estrés se retiró en 1.5.6. El panel ofrece **Sesiones**, **CMD / Consola** y **Actualizaciones**. Los informes antiguos que se hubieran guardado en `data/stress-tests/` se conservan como datos del usuario.
+La herramienta de prueba de estrés se retiró en 1.5.6. El panel ofrece **Sesiones**, **CMD / Consola**, **Actualizaciones** y **Protección**. Los informes antiguos que se hubieran guardado en `data/stress-tests/` se conservan como datos del usuario.
+
+## Protección y revisión local
+
+Desde **1.6.4**, los cambios de sesión, los datos de las salas y el permiso de propietario se escriben primero en un archivo temporal privado, se sincronizan a disco y se reemplazan de forma atómica. Se mantiene un respaldo local por archivo (`.backup`), renovado después de guardar correctamente. No se acumulan copias por cada cambio. Los datos válidos de instalaciones anteriores reciben su primer respaldo cuando el bot los carga, sin reescribir sus archivos. Una actualización no recupera por sí sola información que ya se hubiera perdido antes.
+
+Si un estado guardado no se puede leer, Farol conserva sus archivos. No lo reemplaza por una sesión vacía ni interpreta una sala ilegible como autorización para crear otra. Una copia de respaldo no se restaura automáticamente: puede ser anterior al último cambio.
+
+La pestaña **Protección → Comprobar ahora** revisa los metadatos y compara los YAML/APWorld con sus huellas guardadas, sin cargar sus juegos ni conectarse a Discord o Archipelago. La lectura se hace en segundo plano y no cambia los archivos. Una sospecha se vuelve a comprobar antes de mostrarla; un acceso denegado o un archivo que está cambiando queda como comprobación **sin completar**, sin anunciar corrupción. La revisión no abre ventanas de aviso, no envía mensajes a Discord y no se ejecuta periódicamente. Una generación lenta, un proceso silencioso o un fallo de red no son pruebas de corrupción.
+
+**Guardar informe** exporta el resultado local, con las rutas relativas y los problemas confirmados. No incluye tokens, cookies ni contenido de configuración. Si se confirma que falta un archivo de metadatos o que no contiene datos válidos y existe un respaldo válido, selecciona la fila y pulsa **Restaurar respaldo seleccionado**. Requiere el bot apagado y una confirmación; vuelve a comprobar los archivos antes de escribir y conserva el original dañado en `.damaged`. Durante esa operación se bloquean el encendido, la configuración y la instalación de actualizaciones. Para un YAML/APWorld ausente o modificado, vuelve a subir el archivo correcto; restaurar metadatos no recupera sus bytes.
+
+Al preparar una generación se verifica cada copia mientras se escribe, sin una lectura extra de los archivos correctos. Una diferencia de huella se comprueba otra vez antes de rechazarla. Si falta un archivo o no coincide, el ZIP anterior se conserva. Los cambios de archivos y sus asignaciones se bloquean mientras el generador los utiliza y durante la subida de la seed. Cancelar la preparación espera a que termine su copia antes de desbloquear la sesión. Esto también protege las acciones que ya estaban descargando un adjunto cuando empezó la generación.
 
 ## Administrador de Farol
 

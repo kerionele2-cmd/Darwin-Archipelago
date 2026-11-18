@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Nuevo acceso Farol.exe con el icono del farol: abre directamente sin elegir una aplicación para .vbs y sin CMD. La actualización respalda los accesos INICIAR.vbs e INICIAR.bat originales reconocidos en inicio_anterior y conserva la instalación activa, incluso si hay carpetas Farol y Darwin a la vez. Mantiene la bienvenida de al menos dos segundos y el encendido manual del bot. Conserva partidas, salas, YAML/APWorld, permisos, configuración y entorno. Los accesos personalizados y las copias con Git se conservan.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.6.3-43ea51060f80.zip",
+  "notes": "Protección discreta: guardado atómico con respaldo local de sesiones, salas y propietario. Verificación de los archivos durante la preparación y bloqueo de cambios durante generación y subida. Nueva pestaña Protección para revisar datos, exportar un informe sin credenciales y restaurar metadatos desde un respaldo válido con el bot apagado y confirmación. Los problemas se vuelven a comprobar; las lecturas sin completar no se anuncian como corrupción. Sin alertas periódicas ni mensajes automáticos a Discord. Conserva partidas, archivos y configuración.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.4-9e36198656c2.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "43ea51060f80fad56f417b2b51f097413d01d9d4cabce930b18ee8fadebb9a4e",
-  "size": 429447,
-  "version": "1.6.3"
+  "sha256": "9e36198656c2f854739fda9c64ed2d234ab2a8dcc8f0f37b9236cd2567bbc451",
+  "size": 438486,
+  "version": "1.6.4"
 }
