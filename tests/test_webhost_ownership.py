@@ -111,6 +111,16 @@ class WebHostOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(backup.exists())
         self.assertIsNone(client.load_room(self.key))
 
+    async def test_existing_room_and_owner_are_backed_up_without_changing_them(self):
+        client = self.make_client('fake-owner-cookie')
+        path = client._room_metadata_path(self.key)
+        path.with_name(path.name + '.backup').unlink()
+        before = {p: p.read_bytes() for p in (path, self.cookie_path)}
+        self.assertEqual(client.load_room(self.key), self.room)
+        for source, value in before.items():
+            self.assertEqual(source.read_bytes(), value)
+            self.assertEqual(source.with_name(source.name + '.backup').read_bytes(), value)
+
     async def assert_owner_refusal_preserves_data(self, client):
         metadata = self.data_dir / "sessions" / self.key / "hosted-room.json"
         before_metadata = metadata.read_bytes()

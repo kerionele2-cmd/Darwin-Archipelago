@@ -14,7 +14,7 @@ import aiohttp
 from yarl import URL
 
 from config import Config
-from durable_json import InvalidJSON, backup_path, read_object, write_object
+from durable_json import InvalidJSON, backup_path, ensure_backup, read_object, write_object
 
 
 class WebHostError(RuntimeError):
@@ -67,6 +67,7 @@ class ArchipelagoWebHost:
             cookies = payload.get("cookies", {})
             if not isinstance(cookies, dict):
                 return {}
+            ensure_backup(self._cookie_path)
             return {
                 str(name): str(value)
                 for name, value in cookies.items()
@@ -170,12 +171,14 @@ class ArchipelagoWebHost:
             return None
         try:
             data = read_object(path)
-            return HostedRoom(
+            room = HostedRoom(
                 seed_url=str(data["seed_url"]),
                 room_url=str(data["room_url"]),
                 address=str(data["address"]),
                 created_at=float(data["created_at"]),
             )
+            ensure_backup(path)
+            return room
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise WebHostError("No se pudieron leer los datos guardados de la sala. No se creará otra para sustituirla. Revisa Protección en el panel.") from exc
 

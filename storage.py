@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import Config
-from durable_json import InvalidJSON, backup_path, read_object, write_object
+from durable_json import InvalidJSON, backup_path, ensure_backup, read_object, write_object
 
 
 class StateError(RuntimeError):
@@ -190,6 +190,7 @@ class SessionStore:
             raise StateError('No se pudo leer el estado guardado. Sus datos se conservan; vuelve a intentarlo o revísalo en Protección.') from exc
         if not isinstance(data, dict):
             raise StateError("El estado de la sesión no es un objeto JSON válido.")
+        ensure_backup(path)
         base = self._default()
         base.update(data)
         room = dict(DEFAULT_ROOM_SETTINGS)

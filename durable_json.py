@@ -49,6 +49,33 @@ def atomic_bytes(path: Path, content: bytes) -> None:
 _backup_warnings: set[Path] = set()
 
 
+def _mirror(path: Path, raw: bytes) -> None:
+    try:
+        atomic_bytes(backup_path(path), raw)
+    except (OSError, InvalidJSON):
+        if path not in _backup_warnings:
+            logging.getLogger('farol.proteccion').warning(
+                'Datos guardados, pero no se pudo renovar su respaldo local (%s).', path.name)
+            _backup_warnings.add(path)
+    else:
+        _backup_warnings.discard(path)
+
+
+def ensure_backup(path: Path) -> None:
+    """Seed a healthy existing installation once, without rewriting its data."""
+    if backup_path(path).exists():
+        return
+    try:
+        if path.is_symlink() or path.is_junction():
+            return
+        raw = path.read_bytes()
+        if not isinstance(json.loads(raw.decode('utf-8-sig')), dict):
+            return
+    except (OSError, ValueError, UnicodeError):
+        return
+    _mirror(path, raw)
+
+
 def write_object(path: Path, value: dict) -> None:
     """Keep one mirror of the last saved object. Refuse to overwrite corrupt data.
 
@@ -63,12 +90,4 @@ def write_object(path: Path, value: dict) -> None:
         if backup_path(path).exists():
             raise InvalidJSON('Falta el archivo principal, pero existe un respaldo. Revisa Protección antes de reemplazarlo.')
     atomic_bytes(path, raw)
-    try:
-        atomic_bytes(backup_path(path), raw)
-    except (OSError, InvalidJSON):
-        if path not in _backup_warnings:
-            logging.getLogger('farol.proteccion').warning(
-                'Datos guardados, pero no se pudo renovar su respaldo local (%s).', path.name)
-            _backup_warnings.add(path)
-    else:
-        _backup_warnings.discard(path)
+    _mirror(path, raw)

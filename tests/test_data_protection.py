@@ -54,6 +54,15 @@ class DataProtectionTests(unittest.TestCase):
             with self.assertRaisesRegex(StateError, 'conservan'):
                 self.store.load(self.key)
 
+    def test_legacy_session_gets_its_first_backup_without_rewriting_its_state(self):
+        durable_json.backup_path(self.state).unlink()
+        before = self.state.read_bytes()
+        stamp = self.state.stat().st_mtime_ns
+        SessionStore(SimpleNamespace(data_dir=self.data)).load(self.key)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(self.state.stat().st_mtime_ns, stamp)
+        self.assertEqual(durable_json.backup_path(self.state).read_bytes(), before)
+
     def test_missing_state_with_backup_cannot_be_recreated_as_an_empty_session(self):
         self.state.unlink()
         with self.assertRaises(StateError):
