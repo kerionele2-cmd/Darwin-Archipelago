@@ -58,6 +58,30 @@ class GenerationIntegrityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.source.exists())
         self.assertFalse((self.source.parent / 'second.yaml').exists())
 
+    async def test_saving_a_download_does_not_erase_ui_changes_made_during_disk_copy(self):
+        started, release = threading.Event(), threading.Event()
+        writer = self.store._write_atomic
+        def write(path, content):
+            writer(path, content)
+            started.set()
+            release.wait(5)
+        task = None
+        try:
+            with patch.object(self.store, '_write_atomic', side_effect=write):
+                task = asyncio.create_task(self.store.add_yaml(self.key, filename='second.yaml', original_name='second.yaml', content=b'new', uploader_id=None,
+                    source_message_id=None, source_attachment_id=None, slots=['Second'], games=['APQuest'], document_count=1))
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                self.store.set_ui(self.key, panel_message_id=9876)
+                release.set()
+                self.assertEqual(await asyncio.wait_for(task, 2), 'second.yaml')
+            self.assertEqual(self.store.ui(self.key)['panel_message_id'], 9876)
+            self.assertEqual(len(self.store.yaml_records(self.key)), 2)
+        finally:
+            release.set()
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_repeated_cancellation_keeps_the_copy_frozen_until_its_thread_stops(self):
         started, release = threading.Event(), threading.Event()
         def prepare(key):

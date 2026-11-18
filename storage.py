@@ -624,6 +624,9 @@ class SessionStore:
             players_dir = self.players_dir(key)
             filename = await asyncio.to_thread(self._unique_filename, players_dir, filename, content)
             await asyncio.to_thread(self._write_atomic, players_dir / filename, content)
+            # Synchronous UI/participant updates can run while disk copying
+            # yields. Merge this input into the current state, not the old copy.
+            data = self.load(key)
             owner_id = None
             if uploader_id is not None:
                 owner_id = self._ensure_discord_player_data(data, int(uploader_id), required_yaml=False)
@@ -673,6 +676,7 @@ class SessionStore:
             apworlds_dir = self.apworlds_dir(key)
             filename = await asyncio.to_thread(self._unique_filename, apworlds_dir, filename, content)
             await asyncio.to_thread(self._write_atomic, apworlds_dir / filename, content)
+            data = self.load(key)
             owner_id = None
             if uploader_id is not None:
                 owner_id = self._ensure_discord_player_data(data, int(uploader_id), required_yaml=False)
