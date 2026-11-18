@@ -169,6 +169,15 @@ class DataProtectionTests(unittest.TestCase):
         (markers / (self.key + '.json')).write_text('{}')
         self.assertFalse(checks.check_local_data(self.data).findings)
 
+    def test_cleanup_starting_between_checks_does_not_create_a_warning(self):
+        self.state.unlink()
+        def begin_cleanup(_delay):
+            markers = self.data / '.session-cleanup'
+            markers.mkdir()
+            (markers / (self.key + '.json')).write_text('{}')
+        with patch('integrity_checks.time.sleep', side_effect=begin_cleanup):
+            self.assertFalse(checks.check_local_data(self.data).findings)
+
     def test_links_are_not_read_or_restored(self):
         original = self.state.read_bytes()
         self.state.unlink()

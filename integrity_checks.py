@@ -174,6 +174,10 @@ def check_local_data(data_dir: Path, *, deep: bool = True) -> CheckReport:
     for finding in candidates:
         try:
             path = _safe(root, finding.path)
+            parts = Path(finding.path).parts
+            if parts[0] == 'sessions' and (not (root / 'sessions' / parts[1]).is_dir()
+                    or (root / '.session-cleanup' / (parts[1] + '.json')).exists()):
+                continue
             if finding.code.startswith('input_'):
                 state = path.parent.parent / 'state.json'
                 state_relative = state.relative_to(root).as_posix()
