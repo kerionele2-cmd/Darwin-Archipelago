@@ -63,7 +63,8 @@ class SessionResetTests(unittest.IsolatedAsyncioTestCase):
         for field in ('event', 'yamls', 'apworlds', 'players', 'slot_owners', 'room_settings'):
             self.assertEqual(after[field], before[field], field)
         self.assertEqual(inputs, {path: path.read_bytes() for path in inputs})
-        self.assertEqual({path.name for path in self.session.iterdir()}, {'Players', 'APWorlds', 'state.json'})
+        self.assertEqual({path.name for path in self.session.iterdir()}, {'Players', 'APWorlds', 'state.json', 'state.json.backup'})
+        self.assertEqual((self.session / 'state.json.backup').read_bytes(), (self.session / 'state.json').read_bytes())
         self.assertEqual(after['ui'], {name: before['ui'][name] for name in (
             'panel_message_id', 'removed_message_ids', 'removed_attachment_ids',
             'history_scan_message_id', 'attachment_check_aliases')})

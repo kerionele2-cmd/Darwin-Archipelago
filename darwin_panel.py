@@ -123,6 +123,11 @@ class App:
         from update_tab import UpdatesTab
         self.updates = UpdatesTab(self.updates_page, ROOT,
                                   can_install=self.can_install_update, install=self.install_update)
+        from protection_tab import ProtectionTab
+        self.protection_page = ttk.Frame(self.tabs)
+        self.tabs.add(self.protection_page, text='Protección')
+        self.protection = ProtectionTab(self.protection_page, data_dir=lambda: self.runner.data_dir,
+                                        can_restore=self.can_install_update)
         if self.updates.installation_issue:
             self.tabs.select(self.updates_page)
         self.render()
@@ -482,16 +487,19 @@ class App:
 
     def render(self) -> None:
         state = "stopping" if self.stopping else self.runner.state
+        repairing = getattr(getattr(self, 'protection', None), 'repairing', False)
         label, color, sub = STATES[state]
         self.badge.configure(text=label, bg=color)
         self.subtitle.configure(text=sub)
-        self.btn_on.configure(state="normal" if state == "off" else "disabled")
+        self.btn_on.configure(state="normal" if state == "off" and not repairing else "disabled")
         self.btn_off.configure(state="normal" if state in {"on", "starting"} else "disabled")
-        self.btn_settings.configure(state="normal" if state == "off" and self._pending_action is None else "disabled")
+        self.btn_settings.configure(state="normal" if state == "off" and self._pending_action is None and not repairing else "disabled")
         self._update_action_controls()
 
     # ---- acciones ----
     def configure_installation(self) -> None:
+        if getattr(getattr(self, 'protection', None), 'repairing', False):
+            return
         if self.runner.running or self.stopping or self._pending_action is not None:
             messagebox.showinfo("Configuración", "Apaga el bot antes de cambiar su configuración.")
             return
@@ -511,6 +519,8 @@ class App:
             self._request_sessions_refresh(force=True)
 
     def turn_on(self) -> None:
+        if getattr(getattr(self, 'protection', None), 'repairing', False):
+            return
         if getattr(self, "_update_restarting", False):
             return
         try:
@@ -561,6 +571,8 @@ class App:
         self.render()
 
     def tick(self) -> None:
+        if hasattr(self, 'protection'):
+            self.protection.tick()
         if hasattr(self, "updates"):
             self.updates.tick()
         self._apply_action_updates()
@@ -591,6 +603,7 @@ class App:
 
     def can_install_update(self) -> bool:
         return (not self.runner.running and not self.stopping
+                and not getattr(getattr(self, 'protection', None), 'repairing', False)
                 and self._pending_action is None and not self._configuring
                 and not self._closing and not self._update_restarting)
 

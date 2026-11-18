@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -100,23 +101,16 @@ class GenerationEngine:
         players.mkdir(parents=True, exist_ok=True)
         world_dir.mkdir(parents=True, exist_ok=True)
         out.mkdir(parents=True, exist_ok=True)
-        # Clear old generated archives so success detection cannot select stale data.
-        for p in out.iterdir():
-            if p.is_file():
-                try: p.unlink()
-                except OSError: pass
-            elif p.is_dir():
-                shutil.rmtree(p, ignore_errors=True)
-
         yaml_records = self.store.yaml_records(key)
         if not yaml_records:
             raise GenerationError("No hay YAMLs cargados en esta sesión.")
         player_count = 0
         for rec in yaml_records:
+            self._check_cancelled(key)
             src = self.store.yaml_path(key, rec.filename)
-            if not src.is_file():
+            if not src.exists():
                 raise GenerationError(f"Falta el YAML `{rec.filename}` en disco.")
-            shutil.copy2(src, players / rec.filename)
+            self._copy_verified_input(src, players / rec.filename, rec.sha256)
             player_count += max(1, len(rec.slots))
         if player_count > self.config.max_players:
             raise GenerationError(f"La sesión tiene {player_count} slots y el máximo es {self.config.max_players}.")
@@ -124,8 +118,9 @@ class GenerationEngine:
         staged: dict[str, str] = {}
         override_stems: list[str] = []
         for rec in self.store.apworld_records(key):
+            self._check_cancelled(key)
             src = self.store.apworld_path(key, rec.filename)
-            if not src.is_file():
+            if not src.exists():
                 raise GenerationError(f"Falta el APWorld `{rec.filename}` en disco.")
             stage_name = f"{rec.package_root}.apworld" if rec.package_root else rec.filename
             # Keep the package's exact inferred root spelling. Do not repack or edit it.
@@ -136,9 +131,49 @@ class GenerationEngine:
                     "Quita una de las versiones."
                 )
             staged[folded] = rec.filename
-            shutil.copy2(src, world_dir / stage_name)
+            self._copy_verified_input(src, world_dir / stage_name, rec.sha256)
             override_stems.append(Path(stage_name).stem)
+        # Only retire a previous result after every input was copied and checked.
+        # A missing/changed input must leave that previous archive available.
+        for p in out.iterdir():
+            if p.is_file():
+                p.unlink()
+            elif p.is_dir():
+                shutil.rmtree(p)
         return players, user_dir, out, override_stems, player_count
+
+    @staticmethod
+    def _copy_verified_input(source: Path, destination: Path, expected: str | None) -> None:
+        digest = hashlib.sha256()
+        try:
+            with source.open('rb') as incoming, destination.open('wb') as outgoing:
+                before = os.fstat(incoming.fileno())
+                for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
+                    digest.update(chunk)
+                    outgoing.write(chunk)
+                after = os.fstat(incoming.fileno())
+            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+                raise GenerationError(f'El archivo `{source.name}` cambió durante la preparación. Vuelve a intentarlo cuando termine de copiarse.')
+            if expected and re.fullmatch(r'[a-fA-F0-9]{64}', expected) and digest.hexdigest() != expected.lower():
+                # Confirm a stable mismatch; never blame a transient read or a
+                # changing file. Normal copies require no extra disk pass.
+                again = hashlib.sha256()
+                with source.open('rb') as incoming:
+                    for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
+                        again.update(chunk)
+                current = source.stat()
+                if (current.st_mtime_ns, current.st_size) != (after.st_mtime_ns, after.st_size) or again.digest() != digest.digest():
+                    raise GenerationError(f'El archivo `{source.name}` está cambiando. Vuelve a intentarlo cuando termine de copiarse.')
+                raise GenerationError(f'Comprobé dos veces que `{source.name}` no coincide con la copia recibida. Revisa Protección o vuelve a subir ese archivo. Los originales y el ZIP anterior se conservan.')
+            shutil.copystat(source, destination)
+        except BaseException as exc:
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if isinstance(exc, OSError):
+                raise GenerationError(f'No se pudo leer o copiar `{source.name}`. Puede estar bloqueado; vuelve a intentarlo. Esto no confirma que esté dañado.') from exc
+            raise
 
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -636,7 +671,24 @@ class GenerationEngine:
                 if progress: await progress(5, "Preparando archivos")
                 # rmtree + copia de APWorlds (cientos de MB) fuera del event loop: antes congelaba
                 # el bot (latidos del gateway, botones) durante la preparación.
-                workspace = await asyncio.to_thread(self._prepare_workspace, key)
+                async with self.store.lock(key):
+                    self.store.freeze_inputs(key)
+                    preparation = asyncio.create_task(asyncio.to_thread(self._prepare_workspace, key))
+                    try:
+                        workspace = await asyncio.shield(preparation)
+                    except asyncio.CancelledError:
+                        # A cancelled await does not stop a disk-copy thread.
+                        # Keep the session frozen until it actually finishes.
+                        while not preparation.done():
+                            try:
+                                await asyncio.shield(preparation)
+                            except asyncio.CancelledError:
+                                continue
+                            except Exception:
+                                break
+                        if not preparation.cancelled():
+                            preparation.exception()
+                        raise
                 players, user_dir, out, override_stems, player_count = workspace
                 # Modo rápido: no cargamos todos los APWorlds una segunda vez en un
                 # proceso de preflight. Generate.py ya valida los mismos worlds/YAML y
@@ -708,6 +760,7 @@ class GenerationEngine:
                 await self._terminate_process(process)
             self._cancel_events.pop(key, None)
             self._active_keys.discard(key)
+            self.store.unfreeze_inputs(key)
 
     def _catalog_source(self, key: str, archive: Path | None = None) -> dict | None:
         if self.store.is_deleted(key):

@@ -14,6 +14,7 @@ import aiohttp
 from yarl import URL
 
 from config import Config
+from durable_json import InvalidJSON, backup_path, read_object, write_object
 
 
 class WebHostError(RuntimeError):
@@ -62,7 +63,7 @@ class ArchipelagoWebHost:
         if not self._cookie_path.exists():
             return {}
         try:
-            payload = json.loads(self._cookie_path.read_text(encoding="utf-8-sig"))
+            payload = read_object(self._cookie_path)
             cookies = payload.get("cookies", {})
             if not isinstance(cookies, dict):
                 return {}
@@ -92,12 +93,12 @@ class ArchipelagoWebHost:
         payload = {"cookies": {name: morsel.value for name, morsel in cookies.items()}}
         try:
             self._cookie_path.parent.mkdir(parents=True, exist_ok=True)
-            self._cookie_path.write_text(json.dumps(payload), encoding="utf-8")
+            write_object(self._cookie_path, payload)
             try:
                 os.chmod(self._cookie_path, 0o600)
             except OSError:
                 pass
-        except OSError:
+        except (OSError, InvalidJSON):
             # Losing room-console ownership is undesirable but should not invalidate
             # an otherwise successfully created room.
             pass
@@ -141,7 +142,10 @@ class ArchipelagoWebHost:
         self._require_active_session(key)
         path = self._room_metadata_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(room), indent=2), encoding="utf-8")
+        try:
+            write_object(path, asdict(room))
+        except InvalidJSON as exc:
+            raise WebHostError("Los datos de la sala no se pueden reemplazar. Revisa Protección en el panel; la sala y el respaldo se conservan.") from exc
 
     def clear_room(self, key: str) -> None:
         """Forget the room currently associated with a mutable Discord session.
@@ -149,7 +153,8 @@ class ArchipelagoWebHost:
         This does not delete the already-hosted room from archipelago.gg; it only
         ensures a changed YAML/APWorld set can be generated and hosted again.
         """
-        for path in (self._room_metadata_path(key), self._room_log_offset_path(key)):
+        metadata = self._room_metadata_path(key)
+        for path in (metadata, backup_path(metadata), self._room_log_offset_path(key)):
             try:
                 path.unlink()
             except FileNotFoundError:
@@ -160,17 +165,19 @@ class ArchipelagoWebHost:
             return None
         path = self._room_metadata_path(key)
         if not path.exists():
+            if backup_path(path).exists():
+                raise WebHostError('Faltan los datos guardados de la sala, pero existe un respaldo. Revisa Protección en el panel; no se creará otra sala para sustituirla.')
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = read_object(path)
             return HostedRoom(
                 seed_url=str(data["seed_url"]),
                 room_url=str(data["room_url"]),
                 address=str(data["address"]),
                 created_at=float(data["created_at"]),
             )
-        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
-            return None
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise WebHostError("No se pudieron leer los datos guardados de la sala. No se creará otra para sustituirla. Revisa Protección en el panel.") from exc
 
     @classmethod
     def extract_address(cls, html: str) -> str | None:
@@ -446,6 +453,18 @@ class ArchipelagoWebHost:
             )
 
         async with self._lock:
+            # An unreadable saved identity is not permission to replace it with
+            # an anonymous one. This check happens before any remote mutation.
+            self.load_room(key)
+            try:
+                identity = read_object(self._cookie_path)
+                if not isinstance(identity.get('cookies'), dict):
+                    raise InvalidJSON('Formato de identidad no válido.')
+            except FileNotFoundError:
+                if backup_path(self._cookie_path).exists():
+                    raise WebHostError('Falta el permiso de propietario guardado, pero existe un respaldo. Revisa Protección en el panel antes de crear otra sala.')
+            except (OSError, InvalidJSON) as exc:
+                raise WebHostError('No se pudo leer el permiso de propietario guardado. Revisa Protección en el panel antes de crear otra sala.') from exc
             await self._respect_cooldown()
             timeout = aiohttp.ClientTimeout(total=self.config.archipelago_webhost_timeout_seconds)
             headers = {"User-Agent": "ArchipelagoDiscordSeedBot/4.0"}

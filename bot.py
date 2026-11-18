@@ -1728,6 +1728,7 @@ async def run_generation(thread: discord.Thread, key: str, *, panel: discord.Mes
         await _run_generation(thread, key, panel=panel, interaction=interaction, race=race, spoiler=spoiler, seed=seed)
     finally:
         _generation_starting.discard(key)
+        store.unfreeze_inputs(key)
         if _generation_tasks.get(key) is task:
             _generation_tasks.pop(key, None)
 
@@ -1760,6 +1761,9 @@ async def _run_generation(thread: discord.Thread, key: str, *, panel: discord.Me
     async def progress(p: int, label: str): await pc.set(p, label)
     try:
         result = await engine.generate(key, race=race, spoiler=spoiler, seed=seed, progress=progress)
+        # Keep inputs stable through upload/room creation after the engine's
+        # own generation lock has been released.
+        store.freeze_inputs(key)
         await pc.set(98, "Subiendo a archipelago.gg")
         room = None
         tracker = None
@@ -2111,6 +2115,7 @@ async def host_existing(thread: discord.Thread,key:str)->tuple[Any,str|None]:
     archive=store.generated_archive(key)
     if not archive: raise StateError("No hay un ZIP generado. Usa `/seed generate` primero.")
     _generation_starting.add(key)
+    store.freeze_inputs(key)
     task = asyncio.current_task()
     if task is not None:
         _generation_tasks[key] = task
@@ -2132,6 +2137,7 @@ async def host_existing(thread: discord.Thread,key:str)->tuple[Any,str|None]:
     finally:
         _event_generation_progress.pop(key, None)
         _generation_starting.discard(key)
+        store.unfreeze_inputs(key)
         if _generation_tasks.get(key) is task:
             _generation_tasks.pop(key, None)
         if store.exists(key) and not store.is_deleted(key):

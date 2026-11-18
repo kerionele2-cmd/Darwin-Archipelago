@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import Config
+from durable_json import InvalidJSON, backup_path, read_object, write_object
 
 
 class StateError(RuntimeError):
@@ -57,6 +58,7 @@ class SessionStore:
         (config.data_dir / "imports").mkdir(parents=True, exist_ok=True)
         self._locks: dict[str, asyncio.Lock] = {}
         self._deleted_keys: set[str] = set()
+        self._frozen_inputs: set[str] = set()
         # Caché del estado ya validado/normalizado, validada por (mtime_ns, tamaño).
         # Antes cada consulta (embeds, autocompletados, paneles) releía y normalizaba
         # state.json completo desde disco.
@@ -72,6 +74,16 @@ class SessionStore:
     def is_deleted(self, key: str) -> bool:
         """Whether cleanup has removed or is currently removing this session."""
         return key in self._deleted_keys
+
+    def freeze_inputs(self, key: str) -> None:
+        self._frozen_inputs.add(key)
+
+    def unfreeze_inputs(self, key: str) -> None:
+        self._frozen_inputs.discard(key)
+
+    def _ensure_inputs_mutable(self, key: str) -> None:
+        if key in self._frozen_inputs:
+            raise StateError('Espera a que termine la generación o detenla antes de cambiar sus archivos.')
 
     def retire_session(self, key: str) -> None:
         """Block writes while a confirmed cleanup waits for its tasks to stop."""
@@ -146,15 +158,20 @@ class SessionStore:
     def _stamp(path: Path) -> tuple[int, int] | None:
         try:
             st = path.stat()
-        except OSError:
+        except FileNotFoundError:
             return None
         return (st.st_mtime_ns, st.st_size)
 
     def load(self, key: str) -> dict[str, Any]:
         path = self.state_path(key)
-        stamp = self._stamp(path)
+        try:
+            stamp = self._stamp(path)
+        except OSError as exc:
+            raise StateError("No se pudo leer la sesión. Sus datos se conservan; vuelve a intentarlo.") from exc
         if stamp is None:
             self._cache.pop(key, None)
+            if backup_path(path).exists():
+                raise StateError('Falta el estado guardado, pero existe un respaldo. Revisa Protección en el panel; no se creará una sesión vacía encima.')
             return self._default()
         cached = self._cache.get(key)
         if cached is not None and cached[0] == stamp:
@@ -168,9 +185,9 @@ class SessionStore:
 
     def _load_uncached(self, key: str, path: Path) -> dict[str, Any]:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise StateError(f"El estado de la sesión está dañado: {path}") from exc
+            data = read_object(path)
+        except (OSError, InvalidJSON) as exc:
+            raise StateError('No se pudo leer el estado guardado. Sus datos se conservan; vuelve a intentarlo o revísalo en Protección.') from exc
         if not isinstance(data, dict):
             raise StateError("El estado de la sesión no es un objeto JSON válido.")
         base = self._default()
@@ -392,9 +409,10 @@ class SessionStore:
         data = dict(data)
         data["schema"] = self.SCHEMA
         data["updated_at"] = time.time()
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        try:
+            write_object(path, data)
+        except InvalidJSON as exc:
+            raise StateError("La sesión guardada no se puede reemplazar. Revisa Protección en el panel; sus archivos y respaldo se conservan.") from exc
         # Invalida la caché: la siguiente lectura re-normaliza desde el archivo recién escrito.
         self._cache.pop(key, None)
 
@@ -594,6 +612,7 @@ class SessionStore:
         document_count: int,
     ) -> str:
         async with self.lock(key):
+            self._ensure_inputs_mutable(key)
             data = self.load(key)
             self._ensure_session_active(key)
             if (self._positive_id(source_attachment_id) in self._suppressed_attachment_ids(data)
@@ -640,6 +659,7 @@ class SessionStore:
         sha256: str,
     ) -> str:
         async with self.lock(key):
+            self._ensure_inputs_mutable(key)
             data = self.load(key)
             self._ensure_session_active(key)
             if (self._positive_id(source_attachment_id) in self._suppressed_attachment_ids(data)
@@ -710,6 +730,7 @@ class SessionStore:
         return self.discord_player_id(uid)
 
     def assign_input_owner(self, key: str, kind: str, filename: str, player_id: str | None) -> str | None:
+        self._ensure_inputs_mutable(key)
         bucket = "yamls" if kind == "yaml" else "apworlds"
         data = self.load(key)
         meta = data[bucket].get(filename)
@@ -931,6 +952,7 @@ class SessionStore:
         if kind not in {"yaml", "apworld"}:
             raise StateError("El tipo de archivo debe ser YAML o APWorld.")
         async with self.lock(key):
+            self._ensure_inputs_mutable(key)
             if not self._removal_session_exists(key):
                 return False
             self._input_removal_path(key, kind, filename)
@@ -958,6 +980,7 @@ class SessionStore:
 
     async def clear_inputs(self, key: str, *, requester_id: int, organizer: bool) -> tuple[int, int]:
         async with self.lock(key):
+            self._ensure_inputs_mutable(key)
             if not self._removal_session_exists(key):
                 return 0, 0
             data = self.load(key)
@@ -971,6 +994,7 @@ class SessionStore:
 
     async def remove_by_message(self, key: str, message_id: int, keep_attachment_ids: set[int] | None = None) -> tuple[int, int]:
         async with self.lock(key):
+            self._ensure_inputs_mutable(key)
             if not self._removal_session_exists(key):
                 return 0, 0
             data = self.load(key)
@@ -1233,6 +1257,7 @@ class SessionStore:
         targets = [session / name for name in (
             "output", "runtime", "hint_catalog.json", "generation_error.log",
             "room-log-offset.tmp", "room-log-offset.json", "hosted-room.json",
+            "hosted-room.json.backup", "hosted-room.json.damaged",
         )]
         targets.extend(session.glob(".hint-catalog-*.tmp"))
         for target in targets:

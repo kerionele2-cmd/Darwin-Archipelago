@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from aiohttp import web
 
@@ -84,6 +85,31 @@ class WebHostOwnershipTests(unittest.IsolatedAsyncioTestCase):
         client = ArchipelagoWebHost(self.config)
         client.save_room(self.key, self.room)
         return client
+
+    async def test_corrupt_owner_file_cannot_be_replaced_by_an_anonymous_upload(self):
+        client = self.make_client('fake-owner-cookie')
+        self.cookie_path.write_bytes(b'{broken-owner-file')
+        self.config.archipelago_auto_host = True
+        self.config.archipelago_upload_max_bytes = 10000
+        archive = self.data_dir / 'seed.zip'
+        archive.write_bytes(b'offline-zip')
+        with patch('archipelago_webhost.aiohttp.ClientSession', side_effect=AssertionError('No remote request allowed')):
+            with self.assertRaisesRegex(WebHostError, 'Protección'):
+                await client.upload_and_create_room(self.key, archive)
+        self.assertEqual(self.cookie_path.read_bytes(), b'{broken-owner-file')
+
+    async def test_corrupt_room_is_not_treated_as_an_absent_room(self):
+        client = self.make_client('fake-owner-cookie')
+        path = client._room_metadata_path(self.key)
+        backup = path.with_name(path.name + '.backup')
+        before = backup.read_bytes()
+        path.write_bytes(b'{broken-room')
+        with self.assertRaisesRegex(WebHostError, 'Protección'):
+            client.load_room(self.key)
+        self.assertEqual(backup.read_bytes(), before)
+        client.clear_room(self.key)
+        self.assertFalse(backup.exists())
+        self.assertIsNone(client.load_room(self.key))
 
     async def assert_owner_refusal_preserves_data(self, client):
         metadata = self.data_dir / "sessions" / self.key / "hosted-room.json"

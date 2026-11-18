@@ -30,6 +30,7 @@ MAX_UNPACKED_BYTES = 24 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_FILES = 128
 UPDATABLE_FILES = (
+    "durable_json.py", "integrity_checks.py", "protection_tab.py",
     "launcher_assets.py",
     "desktop_entry.py",
     "startup_ui.py",
