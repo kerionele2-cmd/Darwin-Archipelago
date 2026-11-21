@@ -345,29 +345,11 @@ def _add_person_file_fields(embed: discord.Embed, key: str) -> None:
     if not blocks:
         embed.add_field(name=title, value="*Todavía no hay archivos cargados.*", inline=False)
     else:
-        chunks: list[str] = []
-        current = ""
-        used = 0
-        omitted = 0
-        for block in blocks:
-            piece = block + "\n\n"
-            if used + len(piece) > 4200:
-                omitted += 1
-                continue
-            if len(current) + len(piece) > 1000:
-                chunks.append(current.rstrip())
-                current = ""
-            current += piece
-            used += len(piece)
-        if current.strip():
-            chunks.append(current.rstrip())
-        if omitted:
-            suffix = f"\n… y {omitted} persona(s) más."
-            if chunks and len(chunks[-1]) + len(suffix) <= 1024:
-                chunks[-1] += suffix
-            else:
-                chunks.append(suffix.strip())
-        for i, chunk in enumerate(chunks[:6]):
+        # One person can own hundreds of YAML slots. Split that person's block
+        # too: splitting only between people left fields over Discord's 1024.
+        # Leave room for the missing-input summary, settings and footer below.
+        chunks = _panel_text_chunks('\n\n'.join(blocks), total_limit=3600)
+        for i, chunk in enumerate(chunks):
             embed.add_field(name=title if i == 0 else "👥 Continuación", value=chunk, inline=False)
 
     if status.missing_messages:
@@ -376,6 +358,39 @@ def _add_person_file_fields(embed: discord.Embed, key: str) -> None:
             value=_truncate([f"• {item}" for item in status.missing_messages], empty="✅ Todo listo."),
             inline=False,
         )
+
+
+def _text_units(text: str) -> int:
+    """Conservative character budget, including astral emoji as two units."""
+    return len(text.encode('utf-16-le', errors='surrogatepass')) // 2
+
+
+def _take_text_units(text: str, limit: int) -> str:
+    used = 0
+    for index, char in enumerate(text):
+        used += 2 if ord(char) > 0xffff else 1
+        if used > limit:
+            return text[:index]
+    return text
+
+
+def _panel_text_chunks(text: str, *, total_limit: int, field_limit: int = 1000) -> list[str]:
+    suffix = '\n… Más archivos en Sesiones del panel de Farol.'
+    if _text_units(text) > total_limit:
+        text = _take_text_units(text, total_limit - _text_units(suffix)).rstrip() + suffix
+    chunks = []
+    while text:
+        prefix = _take_text_units(text, field_limit)
+        if len(prefix) < len(text):
+            boundary = max(prefix.rfind('\n'), prefix.rfind(', '))
+            if boundary > len(prefix) // 2:
+                if prefix[boundary] == ',':
+                    boundary += 1
+                prefix = prefix[:boundary]
+        if prefix.strip():
+            chunks.append(prefix.strip())
+        text = text[len(prefix):].lstrip('\n ')
+    return chunks
 
 
 def _truncate(lines: list[str], limit: int = 950, empty: str = "*Ninguno.*") -> str:
@@ -389,7 +404,7 @@ def _truncate(lines: list[str], limit: int = 950, empty: str = "*Ninguno.*") -> 
             out.append("…")
             break
         out.append(line); size += add
-    return "\n".join(out)
+    return _take_text_units("\n".join(out), limit)
 
 
 _event_generation_progress: dict[str, tuple[int, str]] = {}
@@ -3493,6 +3508,9 @@ async def recover_session_history(
         # not clear its saved room or quietly replace its ongoing management.
         if webhost.load_room(key) is not None:
             return 0
+        identified = await store.refresh_apworld_metadata(key)
+        if identified:
+            log.info('Identifiqué el juego de %s APWorld ya guardado(s) en %s.', identified, key)
         return await _recover_session_history(thread, key, full_scan=full_scan, strict=strict)
 
 

@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import aiohttp
 import yaml
+from apworld_metadata import legacy_game
 
 
 class IngestError(RuntimeError):
@@ -249,6 +250,11 @@ def inspect_apworld(
                 "El APWorld no contiene archipelago.json. Archipelago 0.6.8 aún admite algunos paquetes legacy, pero versiones futuras pueden rechazarlos."
             )
 
+        game = manifest.get('game')
+        game = game.strip() if isinstance(game, str) else None
+        if not game:
+            game = legacy_game(zf, package_root)
+
     original = Path(filename).name or "custom_world.apworld"
     stored = safe_apworld_filename(original)
     digest = hashlib.sha256(content).hexdigest()
@@ -257,7 +263,7 @@ def inspect_apworld(
         stored_name=stored,
         content=content,
         package_root=package_root,
-        game=str(manifest.get("game")).strip() if manifest.get("game") else None,
+        game=game,
         world_version=str(manifest.get("world_version")).strip() if manifest.get("world_version") else None,
         minimum_ap_version=str(manifest.get("minimum_ap_version")).strip() if manifest.get("minimum_ap_version") else None,
         maximum_ap_version=str(manifest.get("maximum_ap_version")).strip() if manifest.get("maximum_ap_version") else None,

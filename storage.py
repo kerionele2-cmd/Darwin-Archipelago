@@ -563,6 +563,57 @@ class SessionStore:
         raw = self.load(key)["apworlds"]
         return [self._record("apworld", fn, meta) for fn, meta in sorted(raw.items(), key=lambda kv: kv[0].casefold()) if isinstance(meta, dict)]
 
+    async def refresh_apworld_metadata(self, key: str) -> int:
+        """Fill missing game labels once from preserved files; keep all inputs/rooms."""
+        from apworld_metadata import METADATA_VERSION, saved_game
+        async with self.lock(key):
+            if self.is_deleted(key) or key in self._frozen_inputs or not self.exists(key):
+                return 0
+            room_path = self.session_dir(key) / 'hosted-room.json'
+            data = self.load(key)
+            if data.get('closed') or room_path.exists():
+                return 0
+            results = []
+            for filename, meta in data['apworlds'].items():
+                if (not isinstance(meta, dict) or meta.get('game')
+                        or (isinstance(meta.get('game_metadata_version'), int)
+                            and meta['game_metadata_version'] >= METADATA_VERSION)):
+                    continue
+                if (not filename or filename in {'.', '..'}
+                        or any(char in filename for char in '/\\:\0')):
+                    continue
+                path = self.session_dir(key) / 'APWorlds' / filename
+                result = await asyncio.to_thread(saved_game, path,
+                    package_root=meta.get('package_root') if isinstance(meta.get('package_root'), str) else None,
+                    expected_sha256=meta.get('sha256') if isinstance(meta.get('sha256'), str) else None,
+                    max_bytes=getattr(self.config, 'max_apworld_import_bytes', 512 * 1024 * 1024))
+                if result is not None:
+                    results.append((filename, meta.get('sha256'), path, result))
+            if self.is_deleted(key) or key in self._frozen_inputs or room_path.exists():
+                return 0
+            # UI changes may have been saved while the disk reads yielded.
+            latest = self.load(key)
+            if latest.get('closed'):
+                return 0
+            changed = False
+            identified = 0
+            for filename, expected, path, result in results:
+                meta = latest['apworlds'].get(filename)
+                try:
+                    unchanged = self._stamp(path) == result.stamp
+                except OSError:
+                    unchanged = False
+                if not unchanged or not isinstance(meta, dict) or meta.get('sha256') != expected or meta.get('game'):
+                    continue
+                meta['game_metadata_version'] = METADATA_VERSION
+                if result.game:
+                    meta['game'] = result.game
+                    identified += 1
+                changed = True
+            if changed:
+                self.save(key, latest)
+            return identified
+
     def yaml_path(self, key: str, filename: str) -> Path:
         return self.players_dir(key) / filename
 

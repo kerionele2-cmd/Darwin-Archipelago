@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 APP_DIRECTORY = "Farol"
 LAUNCHER = "Farol.exe"
 APP_MODULES = (
+    "apworld_metadata.py",
     "durable_json.py", "integrity_checks.py", "protection_tab.py",
     "launcher_assets.py",
     "desktop_entry.py",
