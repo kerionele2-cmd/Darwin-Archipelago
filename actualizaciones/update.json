@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Protección discreta: guardado atómico con respaldo local de sesiones, salas y propietario. Verificación de los archivos durante la preparación y bloqueo de cambios durante generación y subida. Nueva pestaña Protección para revisar datos, exportar un informe sin credenciales y restaurar metadatos desde un respaldo válido con el bot apagado y confirmación. Los problemas se vuelven a comprobar; las lecturas sin completar no se anuncian como corrupción. Sin alertas periódicas ni mensajes automáticos a Discord. Conserva partidas, archivos y configuración.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.6.4-9e36198656c2.zip",
+  "notes": "Corrige el panel de preparación que Discord rechazaba por superar 1024 caracteres en un campo, especialmente con muchos archivos o juegos de una sola persona. Divide el detalle dentro de los límites de Discord sin recortar los datos usados para generar. Identifica nombres de juego declarados estáticamente en APWorld antiguos sin archipelago.json y completa la identificación de archivos ya guardados al restaurar o revisar una sesión en preparación. Sin ejecutar código de los APWorld, volver a descargarlos ni cambiar sus bytes, asignaciones o salas. Conserva las herramientas de Protección y todos los datos de las partidas.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.5-5eb089967c68.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "9e36198656c2f854739fda9c64ed2d234ab2a8dcc8f0f37b9236cd2567bbc451",
-  "size": 438486,
-  "version": "1.6.4"
+  "sha256": "5eb089967c68336918cafe9b3fd63f1b0fb5690315de54e16981017b5e8401b1",
+  "size": 441953,
+  "version": "1.6.5"
 }

@@ -1,0 +1,36 @@
+FAROL 1.6.5 — PANEL ACTUALIZADO Y APWORLD ANTIGUOS
+
+El registro recibido confirma que Discord rechazaba el panel cuando un campo
+tenía más de 1024 caracteres. Los archivos podían estar guardados correctamente,
+pero el mensaje seguía mostrando una lista anterior con archivos faltantes.
+
+Esta versión divide también las listas largas de una sola persona y respeta
+el límite total del mensaje. Cuando no cabe todo el detalle, puedes consultarlo
+en Sesiones. No se elimina ni se recorta ningún archivo o juego del YAML.
+
+También intenta identificar el juego de APWorld antiguos sin archipelago.json
+leyendo sus declaraciones de World, sin ejecutar código del paquete. Los nombres
+ambiguos o calculados no se adivinan. Se revisan los archivos ya guardados cuando
+se restaura una partida en preparación o se pulsa Revisar archivos.
+
+ACTUALIZAR DESDE EL PANEL
+1. En Actualizaciones pulsa Buscar ahora y espera la descarga.
+2. Apaga el bot y pulsa Instalar y abrir el panel.
+3. Comprueba la versión 1.6.5 y enciende Farol.
+4. En el hilo de la partida pulsa Revisar archivos o usa /seed sync si necesitas
+   refrescar el panel de inmediato. No hace falta volver a subir todo.
+
+REEMPLAZAR LOS ARCHIVOS A MANO
+1. Apaga el bot y cierra el panel.
+2. Extrae Farol_panel_archivos_1.6.5.zip en una carpeta temporal.
+3. Copia EL CONTENIDO de Farol a tu carpeta actual del programa, junto a bot.py,
+   aceptando reemplazar. Si tu carpeta sigue llamándose Darwin, copia ahí el
+   contenido; no crees una segunda instalación dentro de ella.
+4. Si ya tienes Farol.exe, conserva ese acceso y ábrelo. Se actualizará al iniciar
+   el panel, manteniendo seleccionada la instalación que estabas usando.
+   Si todavía usas INICIAR.vbs o INICIAR.bat, copia el Farol.exe incluido junto
+   a ese acceso y abre Farol.exe.
+
+No se incluyen ni reemplazan .env, data, .venv, Archipelago o permisos personales.
+Se conservan las partidas, las salas, los YAML/APWorld, sus asignaciones y tu
+configuración. Incluye también las herramientas de Protección de 1.6.4.
