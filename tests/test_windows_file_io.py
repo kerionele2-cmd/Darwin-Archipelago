@@ -127,14 +127,15 @@ class NativeWindowsFileTests(unittest.TestCase):
             raise ctypes.WinError(ctypes.get_last_error())
         return handle
 
-    def test_farol_reader_can_keep_its_snapshot_while_the_bot_replaces_state(self):
+    def test_farol_reader_releases_its_handle_before_processing_the_snapshot(self):
         before = self.path.read_bytes()
-        with durable_json.open_shared_binary(self.path) as source:
+        with durable_json.open_snapshot_binary(self.path) as source:
             self.assertFalse(os.get_inheritable(source.fileno()))
-            durable_json.write_object(self.path, {'value': 'new'})
-            self.assertEqual(source.read(), before)
-            self.assertEqual(durable_json.read_object(self.path), {'value': 'new'})
+            snapshot = source.read()
         self.assertTrue(source.closed)
+        durable_json.write_object(self.path, {'value': 'new'})
+        self.assertEqual(snapshot, before)
+        self.assertEqual(durable_json.read_object(self.path), {'value': 'new'})
 
     def test_a_real_temporary_windows_lock_is_recovered(self):
         handle = self.lock_without_delete_sharing()

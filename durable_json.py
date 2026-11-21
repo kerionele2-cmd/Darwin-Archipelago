@@ -25,45 +25,15 @@ def _retry_windows_io(operation):
 
 
 @contextmanager
-def open_shared_binary(path: Path):
-    """Readers must allow atomic replacement while holding an old snapshot."""
-    if os.name != 'nt':
-        with path.open('rb') as source:
-            yield source
-        return
-    import ctypes
-    from ctypes import wintypes
-    import msvcrt
-    api = ctypes.WinDLL('kernel32', use_last_error=True)
-    api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                               ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    api.CreateFileW.restype = wintypes.HANDLE
-    api.CloseHandle.argtypes = [wintypes.HANDLE]
-    api.CloseHandle.restype = wintypes.BOOL
-    def acquire():
-        # GENERIC_READ; FILE_SHARE_READ | WRITE | DELETE; OPEN_EXISTING.
-        handle = api.CreateFileW(str(path), 0x80000000, 0x1 | 0x2 | 0x4, None, 3, 0x80, None)
-        if handle == ctypes.c_void_p(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return handle
-    handle = _retry_windows_io(acquire)
-    try:
-        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
-    except BaseException:
-        api.CloseHandle(handle)
-        raise
-    # open_osfhandle transfers ownership. fdopen/close owns this handle now.
-    try:
-        source = os.fdopen(descriptor, 'rb')
-    except BaseException:
-        os.close(descriptor)
-        raise
-    with source:
+def open_snapshot_binary(path: Path):
+    """Keep metadata reads short; retry a transient Windows open denial."""
+    with _retry_windows_io(lambda: path.open('rb')) as source:
         yield source
 
 
-def read_shared_bytes(path: Path, limit: int = -1) -> bytes:
-    with open_shared_binary(path) as source:
+def read_snapshot_bytes(path: Path, limit: int = -1) -> bytes:
+    # Close the descriptor before decoding JSON or updating any UI widgets.
+    with open_snapshot_binary(path) as source:
         return source.read(limit)
 
 
@@ -79,7 +49,7 @@ def read_object(path: Path) -> dict:
     if path.is_symlink() or path.is_junction():
         raise InvalidJSON('El archivo no puede ser un enlace.')
     try:
-        value = json.loads(read_shared_bytes(path).decode('utf-8-sig'))
+        value = json.loads(read_snapshot_bytes(path).decode('utf-8-sig'))
     except (ValueError, UnicodeError) as exc:
         raise InvalidJSON('El archivo no contiene un objeto JSON válido.') from exc
     if not isinstance(value, dict):
@@ -130,7 +100,7 @@ def ensure_backup(path: Path) -> None:
     try:
         if path.is_symlink() or path.is_junction():
             return
-        raw = read_shared_bytes(path)
+        raw = read_snapshot_bytes(path)
         if not isinstance(json.loads(raw.decode('utf-8-sig')), dict):
             return
     except (OSError, ValueError, UnicodeError):

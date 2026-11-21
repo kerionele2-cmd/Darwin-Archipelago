@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import time
 
-from durable_json import InvalidJSON, atomic_bytes, backup_path, read_shared_bytes
+from durable_json import InvalidJSON, atomic_bytes, backup_path, read_snapshot_bytes
 
 
 MAX_JSON_BYTES = 2 * 1024 * 1024
@@ -74,7 +74,7 @@ def _valid(value: object, name: str) -> bool:
 
 def _json_probe(path: Path):
     try:
-        raw = read_shared_bytes(path, MAX_JSON_BYTES + 1)
+        raw = read_snapshot_bytes(path, MAX_JSON_BYTES + 1)
     except FileNotFoundError:
         return 'missing', '', None
     if len(raw) > MAX_JSON_BYTES:
@@ -208,12 +208,12 @@ def restore_backup(data_dir: Path, finding: Finding) -> None:
     backup = _safe(root, backup_path(path).relative_to(root).as_posix())
     if _json_probe(backup)[0] != 'ok':
         raise ValueError('El respaldo no contiene datos válidos.')
-    raw = read_shared_bytes(backup)
+    raw = read_snapshot_bytes(backup)
     value = json.loads(raw.decode('utf-8-sig'))
     if not _valid(value, path.name):
         raise ValueError('El respaldo cambió. Vuelve a comprobarlo.')
     if finding.code != 'missing':
-        atomic_bytes(path.with_name(path.name + '.damaged'), read_shared_bytes(path))
+        atomic_bytes(path.with_name(path.name + '.damaged'), read_snapshot_bytes(path))
     if _json_probe(path)[:2] != (finding.code, finding.evidence):
         raise ValueError('El archivo cambió. Vuelve a comprobarlo.')
     atomic_bytes(path, raw)

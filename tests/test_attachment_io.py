@@ -53,3 +53,19 @@ class AttachmentIOTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(fixture.store.yaml_records(fixture.key)), 1)
         message.add_reaction.assert_awaited_once_with('✅')
         fixture.thread.send.assert_not_awaited()
+
+    async def test_duplicate_with_a_disambiguated_filename_keeps_the_correct_record(self):
+        fixture = self.fixture
+        first = fixture.message(fixture.attachment(11, 'player.yaml', b'name: First\ngame: APQuest\n'), message_id=100)
+        second_body = b'name: Second\ngame: APQuest\n'
+        second = fixture.message(fixture.attachment(12, 'player.yaml', second_body), message_id=101)
+        await app.process_message_attachments(first, refresh=False)
+        await app.process_message_attachments(second, refresh=False)
+        second_record = next(record for record in fixture.store.yaml_records(fixture.key) if record.source_attachment_id == 12)
+        self.assertNotEqual(second_record.filename, 'player.yaml')
+        duplicate = fixture.message(fixture.attachment(13, 'player.yaml', second_body), message_id=102)
+        self.assertEqual(await app.process_message_attachments(duplicate, refresh=False), 0)
+        alias = fixture.store.ui(fixture.key)['attachment_check_aliases']['13']
+        self.assertEqual(alias['filename'], second_record.filename)
+        self.assertEqual(len(fixture.store.yaml_records(fixture.key)), 2)
+        duplicate.add_reaction.assert_awaited_once_with('✅')
