@@ -3446,7 +3446,10 @@ async def _process_message_attachments(
             text.append(f"⚠️ {message.author.mention} algunos archivos no se pudieron cargar:\n" + "\n".join(errors[:8]))
         if warnings:
             text.extend("⚠️ " + w for w in warnings[:4])
-        await message.channel.send("\n".join(text), allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+        notice = '\n'.join(text)
+        if _text_units(notice) > 1900:
+            notice = _take_text_units(notice, 1850).rstrip() + '\n… Hay más archivos afectados. Usa Revisar archivos para reintentar.'
+        await message.channel.send(notice, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
     if forwarded_added and not silent:
         await message.channel.send(
             f"📦 Detecté **{forwarded_added} archivo(s) reenviado(s)**. Los dejé **sin asignar** para que el organizador use **Asignar archivos** y elija a su propietario real.",

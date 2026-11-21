@@ -69,3 +69,15 @@ class AttachmentIOTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alias['filename'], second_record.filename)
         self.assertEqual(len(fixture.store.yaml_records(fixture.key)), 2)
         duplicate.add_reaction.assert_awaited_once_with('✅')
+
+    async def test_a_large_failed_batch_still_produces_one_valid_discord_notice(self):
+        fixture = self.fixture
+        files = [fixture.attachment(index + 11, f'player_{index}_' + 'long-name-' * 12 + '.yaml') for index in range(8)]
+        message = fixture.message(*files)
+        with patch.object(fixture.store, 'save', side_effect=StateError('El archivo sigue bloqueado. Los datos anteriores se conservan. Usa Revisar archivos para volver a intentarlo.')):
+            with self.assertLogs(app.log, level='WARNING'):
+                self.assertEqual(await app.process_message_attachments(message, refresh=False), 0)
+        notice, = fixture.thread.send.await_args.args
+        self.assertLessEqual(app._text_units(notice), 2000)
+        self.assertIn('Revisar archivos', notice)
+        message.add_reaction.assert_not_awaited()
