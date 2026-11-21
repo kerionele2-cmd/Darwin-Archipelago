@@ -1,11 +1,11 @@
 {
   "archipelago": "0.6.8",
-  "notes": "Corrige el panel de preparación que Discord rechazaba por superar 1024 caracteres en un campo, especialmente con muchos archivos o juegos de una sola persona. Divide el detalle dentro de los límites de Discord sin recortar los datos usados para generar. Identifica nombres de juego declarados estáticamente en APWorld antiguos sin archipelago.json y completa la identificación de archivos ya guardados al restaurar o revisar una sesión en preparación. Sin ejecutar código de los APWorld, volver a descargarlos ni cambiar sus bytes, asignaciones o salas. Conserva las herramientas de Protección y todos los datos de las partidas.",
-  "package": "actualizaciones/paquetes/darwin-bot-1.6.5-5eb089967c68.zip",
+  "notes": "Corrige el guardado frente a bloqueos temporales de Windows al reemplazar state.json, con reintentos breves y limitados y lecturas cortas del estado. Si un YAML/APWorld se copió pero no pudo registrarse, Revisar archivos puede completar el registro de la misma copia sin duplicarla. Los reenviados se guardan sin asignar en una sola escritura y un fallo del cursor del historial no invalida archivos cuyo registro sí terminó. Solo se marca con check lo aceptado; los bloqueos persistentes conservan el estado anterior. Los avisos de acceso no publican rutas privadas y respetan los límites de Discord. Conserva partidas, salas, archivos, permisos y configuración.",
+  "package": "actualizaciones/paquetes/darwin-bot-1.6.6-a3027ea71b96.zip",
   "python": "3.12",
   "requirements_sha256": "838ddc1254d1178be9322daf8d31954a6c727e94a7d9696cec25506d63d64061",
   "schema": 1,
-  "sha256": "5eb089967c68336918cafe9b3fd63f1b0fb5690315de54e16981017b5e8401b1",
-  "size": 441953,
-  "version": "1.6.5"
+  "sha256": "a3027ea71b963b43f3b59d9ea11c5b63e0a3f2951469ea0c69b726de5f672535",
+  "size": 443307,
+  "version": "1.6.6"
 }
