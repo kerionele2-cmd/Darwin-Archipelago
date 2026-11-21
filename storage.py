@@ -13,11 +13,17 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import Config
-from durable_json import InvalidJSON, backup_path, ensure_backup, read_object, write_object
+from durable_json import InvalidJSON, atomic_bytes, backup_path, ensure_backup, read_object, write_object
 
 
 class StateError(RuntimeError):
     pass
+
+
+class DuplicateInput(StateError):
+    def __init__(self, filename: str):
+        super().__init__('Ese archivo ya fue agregado a la sesión.')
+        self.filename = filename
 
 
 DEFAULT_ROOM_SETTINGS: dict[str, Any] = {
@@ -414,6 +420,9 @@ class SessionStore:
             write_object(path, data)
         except InvalidJSON as exc:
             raise StateError("La sesión guardada no se puede reemplazar. Revisa Protección en el panel; sus archivos y respaldo se conservan.") from exc
+        except PermissionError as exc:
+            raise StateError('No pude guardar la sesión: el archivo sigue bloqueado o la carpeta no permite escribir. '
+                             'Los datos anteriores se conservan. Cuando se libere el bloqueo, pulsa Revisar archivos para volver a intentarlo.') from exc
         # Invalida la caché: la siguiente lectura re-normaliza desde el archivo recién escrito.
         self._cache.pop(key, None)
 
@@ -620,34 +629,44 @@ class SessionStore:
     def apworld_path(self, key: str, filename: str) -> Path:
         return self.apworlds_dir(key) / filename
 
-    def _unique_filename(self, directory: Path, filename: str, content: bytes) -> str:
-        candidate = directory / filename
-        if not candidate.exists():
-            return filename
-        try:
-            # Solo se lee el archivo existente si el tamaño coincide; evita cargar en
-            # memoria APWorlds de cientos de MB para descubrir que son distintos.
-            if candidate.stat().st_size == len(content) and candidate.read_bytes() == content:
-                raise StateError("Ese archivo ya fue agregado a la sesión.")
-        except OSError:
-            pass
-        stem, suffix = candidate.stem, candidate.suffix
+    def _unique_filename(self, directory: Path, filename: str, content: bytes,
+                         registered_names: set[str] | None = None) -> str:
+        stem, suffix = Path(filename).stem, Path(filename).suffix
         short = hashlib.sha256(content).hexdigest()[:8]
-        return f"{stem[:90]}-{short}{suffix}"
+        candidate_name = filename
+        counter = 0
+        while True:
+            candidate = directory / candidate_name
+            if not candidate.exists() and not candidate.is_symlink():
+                return candidate_name
+            identical = False
+            try:
+                if not candidate.is_symlink() and not candidate.is_junction() and candidate.stat().st_size == len(content):
+                    with candidate.open('rb') as source:
+                        identical = True
+                        offset = 0
+                        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                            if chunk != content[offset:offset + len(chunk)]:
+                                identical = False
+                                break
+                            offset += len(chunk)
+                        identical = identical and offset == len(content)
+            except OSError:
+                identical = False
+            if identical:
+                if registered_names is None or candidate_name in registered_names:
+                    raise DuplicateInput(candidate_name)
+                # An earlier state-save failure left this copy unregistered.
+                # Reuse it, rather than report a duplicate that has no record.
+                return candidate_name
+            extra = '' if counter == 0 else f'-{counter}'
+            candidate_name = f"{stem[:90]}-{short}{extra}{suffix}"
+            counter += 1
 
     @staticmethod
     def _write_atomic(path: Path, content: bytes) -> None:
         """Escribe en un temporal y reemplaza: un corte a mitad de escritura no deja un archivo truncado."""
-        tmp = path.with_name(path.name + ".part")
-        try:
-            tmp.write_bytes(content)
-            tmp.replace(path)
-        finally:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+        atomic_bytes(path, content)
 
     async def add_yaml(
         self,
@@ -662,6 +681,7 @@ class SessionStore:
         slots: list[str],
         games: list[str],
         document_count: int,
+        assign_to_uploader: bool = True,
     ) -> str:
         async with self.lock(key):
             self._ensure_inputs_mutable(key)
@@ -674,7 +694,7 @@ class SessionStore:
             if current_docs + int(document_count) > self.config.max_players:
                 raise StateError(f"La sesión superaría el máximo de {self.config.max_players} slots YAML.")
             players_dir = self.players_dir(key)
-            filename = await asyncio.to_thread(self._unique_filename, players_dir, filename, content)
+            filename = await asyncio.to_thread(self._unique_filename, players_dir, filename, content, set(data['yamls']))
             await asyncio.to_thread(self._write_atomic, players_dir / filename, content)
             # Synchronous UI/participant updates can run while disk copying
             # yields. Merge this input into the current state, not the old copy.
@@ -682,6 +702,8 @@ class SessionStore:
             owner_id = None
             if uploader_id is not None:
                 owner_id = self._ensure_discord_player_data(data, int(uploader_id), required_yaml=False)
+            if not assign_to_uploader:
+                owner_id = None
             data["yamls"][filename] = {
                 "original_name": original_name,
                 "uploader_id": uploader_id,
@@ -712,6 +734,7 @@ class SessionStore:
         world_version: str | None,
         package_root: str | None,
         sha256: str,
+        assign_to_uploader: bool = True,
     ) -> str:
         async with self.lock(key):
             self._ensure_inputs_mutable(key)
@@ -722,16 +745,18 @@ class SessionStore:
                 raise StateError("Este adjunto fue retirado de la sesión. Vuelve a subirlo en otro mensaje si quieres añadirlo.")
             if len(data["apworlds"]) >= self.config.max_apworlds:
                 raise StateError(f"La sesión ya alcanzó el máximo de {self.config.max_apworlds} APWorlds.")
-            for meta in data["apworlds"].values():
+            for existing_name, meta in data["apworlds"].items():
                 if isinstance(meta, dict) and meta.get("sha256") == sha256:
-                    raise StateError("Ese APWorld ya fue agregado a la sesión.")
+                    raise DuplicateInput(existing_name)
             apworlds_dir = self.apworlds_dir(key)
-            filename = await asyncio.to_thread(self._unique_filename, apworlds_dir, filename, content)
+            filename = await asyncio.to_thread(self._unique_filename, apworlds_dir, filename, content, set(data['apworlds']))
             await asyncio.to_thread(self._write_atomic, apworlds_dir / filename, content)
             data = self.load(key)
             owner_id = None
             if uploader_id is not None:
                 owner_id = self._ensure_discord_player_data(data, int(uploader_id), required_yaml=False)
+            if not assign_to_uploader:
+                owner_id = None
             data["apworlds"][filename] = {
                 "original_name": original_name,
                 "uploader_id": uploader_id,

@@ -64,7 +64,7 @@ from ingest import (
     safe_yaml_filename,
 )
 from status_panel import HEARTBEAT_SECONDS, StatusPanel, foreign_instance_alive, is_status_embed, online_embed
-from storage import SessionStore, StateError
+from storage import DuplicateInput, SessionStore, StateError
 from runtime_common import builtin_game_index, missing_archipelago_runtime_files
 from readiness import analyze_inputs, apworld_label
 from session_actions import claim_actions, finish_action
@@ -859,6 +859,7 @@ async def add_yaml_bytes(
     uploader_id: int | None,
     source_message_id: int | None = None,
     source_attachment_id: int | None = None,
+    assign_to_uploader: bool = True,
 ) -> str:
     if len(content) > config.max_yaml_bytes:
         raise IngestError(f"El YAML supera {config.max_yaml_bytes // (1024*1024)} MB.")
@@ -877,11 +878,10 @@ async def add_yaml_bytes(
             slots=list(info.slots),
             games=list(info.games),
             document_count=info.document_count,
+            assign_to_uploader=assign_to_uploader,
         )
-    except StateError as exc:
-        if "ya fue agregado" in str(exc).casefold():
-            raise ExistingSessionInput("yaml", safe) from exc
-        raise
+    except DuplicateInput as exc:
+        raise ExistingSessionInput("yaml", exc.filename) from exc
     await invalidate_remote_room(key)
     return stored
 
@@ -896,6 +896,7 @@ async def add_apworld_bytes(
     source_message_id: int | None = None,
     source_attachment_id: int | None = None,
     imported: bool = False,
+    assign_to_uploader: bool = True,
 ) -> tuple[str, tuple[str, ...]]:
     limit = config.max_apworld_import_bytes if imported else config.max_apworld_discord_bytes
     if len(content) > limit:
@@ -925,15 +926,10 @@ async def add_apworld_bytes(
             world_version=info.world_version,
             package_root=info.package_root,
             sha256=info.sha256,
+            assign_to_uploader=assign_to_uploader,
         )
-    except StateError as exc:
-        if "ya fue agregado" in str(exc).casefold():
-            matching = next((r for r in store.apworld_records(key) if r.sha256 == info.sha256), None)
-            if matching is None:
-                matching = next((r for r in store.apworld_records(key) if r.filename == info.stored_name), None)
-            if matching is not None:
-                raise ExistingSessionInput("apworld", matching.filename) from exc
-        raise
+    except DuplicateInput as exc:
+        raise ExistingSessionInput("apworld", exc.filename) from exc
     await invalidate_remote_room(key)
     return stored, info.warnings
 
@@ -3205,6 +3201,19 @@ def _attachment_feedback_warning(key: str, action: str, exc: Exception) -> None:
         )
 
 
+def _save_attachment_ui(key: str, **updates) -> None:
+    """A failed cursor/feedback save must not undo a committed input or its check."""
+    warning = key, 'guardar seguimiento de archivos', 'disco'
+    try:
+        store.set_ui(key, **updates)
+    except (OSError, StateError):
+        if warning not in _attachment_feedback_warnings:
+            _attachment_feedback_warnings.add(warning)
+            log.warning('No pude guardar el seguimiento de archivos de %s. Las copias ya registradas se conservan; el historial se podrá revisar de nuevo.', key)
+    else:
+        _attachment_feedback_warnings.discard(warning)
+
+
 async def _sync_attachment_check(message: discord.Message, key: str, *, accepted: bool) -> None:
     own_check = any(str(r.emoji) == "✅" and r.me for r in (getattr(message, "reactions", []) or []))
     success = True
@@ -3236,7 +3245,7 @@ async def _sync_attachment_check(message: discord.Message, key: str, *, accepted
     else:
         pending.add(int(message.id))
     if pending != before:
-        store.set_ui(key, attachment_check_retry_message_ids=sorted(pending)[-256:])
+        _save_attachment_ui(key, attachment_check_retry_message_ids=sorted(pending)[-256:])
 
 
 async def repair_saved_attachment_checks(
@@ -3374,19 +3383,19 @@ async def _process_message_attachments(
                     message.channel, key, filename=att.filename, content=data,
                     uploader_id=message.author.id, source_message_id=message.id,
                     source_attachment_id=att.id,
+                    assign_to_uploader=not is_forwarded,
                 )
                 if is_forwarded:
-                    store.assign_input_owner(key, "yaml", stored, None)
                     forwarded_added += 1
             else:
                 name, warns = await add_apworld_bytes(
                     message.channel, key, filename=att.filename, content=data,
                     uploader_id=message.author.id, source_message_id=message.id,
                     source_attachment_id=att.id,
+                    assign_to_uploader=not is_forwarded,
                 )
                 warnings.extend(warns)
                 if is_forwarded:
-                    store.assign_input_owner(key, "apworld", name, None)
                     forwarded_added += 1
             added_count += 1
             accepted_count += 1
@@ -3404,6 +3413,9 @@ async def _process_message_attachments(
                 aliases_changed = True
         except StateError as exc:
             errors.append(f"• `{att.filename}`: {exc}")
+        except OSError:
+            log.warning('No pude leer o guardar el adjunto %s de %s por un error de disco o acceso.', att.filename, key)
+            errors.append(f"• `{att.filename}`: el sistema no permitió completar la lectura o el guardado. Los archivos ya aceptados se conservan; vuelve a pulsar Revisar archivos.")
         except Exception as exc:
             errors.append(f"• `{att.filename}`: {exc}")
 
@@ -3411,14 +3423,14 @@ async def _process_message_attachments(
         # A bounded metadata-only map allows repairing duplicate uploads without
         # downloading/reimporting their potentially large APWorlds on restart.
         bounded = sorted(aliases.items(), key=lambda entry: entry[1].get("message_id", 0))[-512:]
-        store.set_ui(key, attachment_check_aliases=dict(bounded))
+        _save_attachment_ui(key, attachment_check_aliases=dict(bounded))
     if remember_scan:
         try:
             previous = int(store.ui(key).get("history_scan_message_id") or 0)
         except (TypeError, ValueError):
             previous = 0
         if int(message.id) > previous:
-            store.set_ui(key, history_scan_message_id=int(message.id))
+            _save_attachment_ui(key, history_scan_message_id=int(message.id))
 
     await _sync_attachment_check(
         message, key, accepted=accepted_count == len(relevant) and not errors,
@@ -3555,7 +3567,7 @@ async def _recover_session_history(
             raise StateError("Discord no pudo completar la revisión del historial. Los archivos guardados se conservan; vuelve a intentarlo en unos segundos.") from exc
 
     if last_seen_id > after_id:
-        store.set_ui(key, history_scan_message_id=last_seen_id)
+        _save_attachment_ui(key, history_scan_message_id=last_seen_id)
     await repair_saved_attachment_checks(thread, key, skip_message_ids=visited_message_ids)
     return added
 

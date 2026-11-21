@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+from durable_json import read_shared_bytes
 
 
 MAX_STATE_BYTES = 2 * 1024 * 1024
@@ -70,8 +71,7 @@ def _plain_file(directory: Path, name: str) -> bool:
 def _read_state(path: Path) -> dict:
     if path.is_symlink():
         raise ValueError("session state must not be a symbolic link")
-    with path.open("rb") as source:
-        raw = source.read(MAX_STATE_BYTES + 1)
+    raw = read_shared_bytes(path, MAX_STATE_BYTES + 1)
     if len(raw) > MAX_STATE_BYTES:
         raise ValueError("session state is too large")
     state = json.loads(raw.decode("utf-8-sig"))

@@ -1,0 +1,55 @@
+"""Reproduce a three-file forward whose final state write is denied."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from storage import StateError
+from tests import test_attachment_checks as attachments
+
+
+app = attachments.app
+
+
+class AttachmentIOTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.fixture = attachments.AttachmentChecksTests(methodName='test_yaml_saved_and_marked_even_if_panel_refresh_fails')
+        self.fixture.addCleanup = self.addCleanup
+        self.fixture.setUp()
+
+    async def test_partial_forward_can_finish_on_review_without_duplicates_or_premature_check(self):
+        fixture = self.fixture
+        state = fixture.store.state_path(fixture.key)
+        names = ['Cubitos_Keiron.yaml', 'AllgTooie.yaml', 'ZeroairRide_3.yaml']
+        files = [fixture.attachment(index + 11, name, f'name: Player{index}\ngame: APQuest\n'.encode())
+                 for index, name in enumerate(names)]
+        message = fixture.message(snapshots=[SimpleNamespace(attachments=files)])
+        replace = Path.replace
+        def deny_third_file(source, destination):
+            if destination == state and names[2] in json.loads(source.read_bytes()).get('yamls', {}):
+                raise PermissionError(13, r'C:\Users\private-user\secret-folder\state.json')
+            return replace(source, destination)
+        with patch.object(Path, 'replace', deny_third_file), patch('durable_json.time.sleep'):
+            self.assertEqual(await app.process_message_attachments(message, refresh=False), 2)
+        self.assertEqual(len(fixture.store.yaml_records(fixture.key)), 2)
+        message.add_reaction.assert_not_awaited()
+        text = '\n'.join(str(call.args[0]) for call in fixture.thread.send.await_args_list)
+        self.assertNotIn('private-user', text)
+        self.assertNotIn('secret-folder', text)
+        self.assertIn('Revisar archivos', text)
+        self.assertEqual(await app.process_message_attachments(message, silent=True, refresh=False), 1)
+        records = fixture.store.yaml_records(fixture.key)
+        self.assertEqual(len(records), 3)
+        self.assertTrue(all(record.owner_id is None for record in records))
+        self.assertEqual(sorted(path.name for path in fixture.store.players_dir(fixture.key).iterdir()), sorted(names))
+        message.add_reaction.assert_awaited_once_with('✅')
+
+    async def test_a_feedback_cursor_failure_does_not_discard_a_successfully_saved_file(self):
+        fixture = self.fixture
+        message = fixture.message(fixture.attachment())
+        with patch.object(fixture.store, 'set_ui', side_effect=StateError('offline cursor save denied')), self.assertLogs(app.log, level='WARNING'):
+            self.assertEqual(await app.process_message_attachments(message, refresh=False), 1)
+        self.assertEqual(len(fixture.store.yaml_records(fixture.key)), 1)
+        message.add_reaction.assert_awaited_once_with('✅')
+        fixture.thread.send.assert_not_awaited()

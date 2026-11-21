@@ -32,7 +32,7 @@ class DataProtectionTests(unittest.TestCase):
         data = self.store.load(self.key)
         data['closed'] = True
         with patch.object(Path, 'replace', fail_primary):
-            with self.assertRaises(PermissionError):
+            with self.assertRaises(StateError):
                 self.store.save(self.key, data)
         self.assertEqual(self.state.read_bytes(), before)
         self.assertEqual(durable_json.backup_path(self.state).read_bytes(), before)
