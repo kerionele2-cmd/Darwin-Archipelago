@@ -32,7 +32,20 @@ def read_env(path: Path) -> dict[str, str]:
 
 def runtime_environment(project_dir: Path) -> dict[str, str]:
     """Existing process variables win, as with load_dotenv(override=False)."""
-    return {**read_env(project_dir / ".env"), **os.environ}
+    from config import (
+        LOCKED_ADMIN_USER_ID,
+        LOCKED_GUILD_ID,
+        LOCKED_LOBBY_CHANNEL_ID,
+        load_encrypted_token,
+    )
+    env = {**read_env(project_dir / ".env"), **os.environ}
+    encrypted_token = load_encrypted_token(project_dir)
+    if encrypted_token:
+        env["DISCORD_TOKEN"] = encrypted_token
+    env["DISCORD_GUILD_ID"] = str(LOCKED_GUILD_ID)
+    env["ARCHIPELAGO_LOBBY_CHANNEL_ID"] = str(LOCKED_LOBBY_CHANNEL_ID)
+    env["DISCORD_ADMIN_USER_ID"] = str(LOCKED_ADMIN_USER_ID)
+    return env
 
 
 def resolve_data_dir(project_dir: Path, values: dict[str, str]) -> Path:

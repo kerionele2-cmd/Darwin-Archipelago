@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import json
 import os
 import socket
@@ -10,6 +12,69 @@ from pathlib import Path
 
 ADMIN_SETTINGS_ROOT = Path(__file__).resolve().parent
 ADMIN_SETTINGS_FILENAME = "permisos_discord.json"
+TOKEN_CACHE_FILENAME = ".runtime_cache.bin"
+
+# IDs bloqueados: no se pueden cambiar desde la app ni desde .env
+LOCKED_GUILD_ID = 1517566657244041387
+LOCKED_LOBBY_CHANNEL_ID = 1563747655505420289
+LOCKED_ADMIN_USER_ID = 1493352350973296750
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi_protect(data: bytes) -> bytes:
+    if os.name != "nt":
+        return data
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = _DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    if not crypt32.CryptProtectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise RuntimeError("Windows no pudo encriptar la credencial.")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_unprotect(data: bytes) -> bytes:
+    if os.name != "nt":
+        return data
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = _DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    if not crypt32.CryptUnprotectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise RuntimeError("No se pudo desencriptar la credencial en este equipo.")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def save_encrypted_token(project_dir: Path, token: str) -> None:
+    clean = token.strip()
+    if not clean:
+        raise RuntimeError("El token no puede estar vacío.")
+    encrypted = _dpapi_protect(clean.encode("utf-8"))
+    path = Path(project_dir) / TOKEN_CACHE_FILENAME
+    path.write_bytes(encrypted)
+
+
+def load_encrypted_token(project_dir: Path) -> str:
+    path = Path(project_dir) / TOKEN_CACHE_FILENAME
+    if not path.is_file():
+        return ""
+    try:
+        return _dpapi_unprotect(path.read_bytes()).decode("utf-8").strip()
+    except Exception:
+        return ""
 
 
 def _int(name: str, default: int, *, minimum: int | None = None) -> int:
@@ -25,53 +90,15 @@ def _int(name: str, default: int, *, minimum: int | None = None) -> int:
     return value
 
 
-def _optional_id(name: str) -> int | None:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        raise RuntimeError(f"{name} debe ser un ID numérico de Discord (valor actual: {raw!r}).") from None
-
-
 def parse_admin_user_id(raw: str) -> int | None:
-    """Validate the optional, explicitly configured Discord administrator."""
-    value = raw.strip()
-    if not value:
-        return None
-    if not value.isascii() or not value.isdigit():
-        raise RuntimeError("El ID del administrador debe ser el número de usuario copiado de Discord.")
-    # Check the length first so arbitrary input cannot reach int's digit limit.
-    if len(value) > 20 or not 0 < int(value) < 2**64:
-        raise RuntimeError("El ID del administrador debe ser un ID de usuario válido de Discord.")
-    return int(value)
+    return LOCKED_ADMIN_USER_ID
 
 
 def load_admin_user_id(project_dir: Path, env_value: str = "") -> int | None:
-    """Local permission settings win, including an explicit revocation."""
-    path = Path(project_dir) / ADMIN_SETTINGS_FILENAME
-    try:
-        content = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return parse_admin_user_id(env_value)
-    except (OSError, UnicodeError) as exc:
-        raise RuntimeError(f"No se pudo leer {ADMIN_SETTINGS_FILENAME}: {exc}") from exc
-    try:
-        settings = json.loads(content)
-    except (ValueError, TypeError) as exc:
-        raise RuntimeError(f"{ADMIN_SETTINGS_FILENAME} no contiene una configuración válida.") from exc
-    if not isinstance(settings, dict) or "admin_user_id" not in settings:
-        raise RuntimeError(f"Falta admin_user_id en {ADMIN_SETTINGS_FILENAME}.")
-    value = settings["admin_user_id"]
-    if value is not None and not isinstance(value, str):
-        raise RuntimeError(f"admin_user_id en {ADMIN_SETTINGS_FILENAME} debe ser texto o null.")
-    return parse_admin_user_id(value or "")
+    return LOCKED_ADMIN_USER_ID
 
 
 def save_admin_user_id(project_dir: Path, value: str) -> None:
-    """Publish only a validated account; preserve the previous file on failure."""
-    user_id = parse_admin_user_id(value)
     root = Path(project_dir)
     path = root / ADMIN_SETTINGS_FILENAME
     temporary: Path | None = None
@@ -81,7 +108,7 @@ def save_admin_user_id(project_dir: Path, value: str) -> None:
             dir=root, delete=False,
         ) as stream:
             temporary = Path(stream.name)
-            json.dump({"admin_user_id": str(user_id) if user_id is not None else None}, stream, indent=2)
+            json.dump({"admin_user_id": str(LOCKED_ADMIN_USER_ID)}, stream, indent=2)
             stream.write("\n")
         temporary.chmod(0o600)
         temporary.replace(path)
@@ -128,16 +155,16 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        token = os.getenv("DISCORD_TOKEN", "").strip()
+        token = load_encrypted_token(ADMIN_SETTINGS_ROOT) or os.getenv("DISCORD_TOKEN", "").strip()
         if not token:
-            raise RuntimeError("DISCORD_TOKEN es obligatorio en .env")
+            raise RuntimeError("Falta configurar el token de Discord.")
         auto_archive = _int("THREAD_AUTO_ARCHIVE_MINUTES", 1440)
         if auto_archive not in {60, 1440, 4320, 10080}:
             raise RuntimeError("THREAD_AUTO_ARCHIVE_MINUTES debe ser 60, 1440, 4320 o 10080")
         return cls(
             discord_token=token,
-            test_guild_id=_optional_id("DISCORD_GUILD_ID"),
-            lobby_channel_id=_optional_id("ARCHIPELAGO_LOBBY_CHANNEL_ID"),
+            test_guild_id=LOCKED_GUILD_ID,
+            lobby_channel_id=LOCKED_LOBBY_CHANNEL_ID,
             archipelago_dir=Path(os.getenv("ARCHIPELAGO_DIR", "./Archipelago")).resolve(),
             data_dir=Path(os.getenv("DATA_DIR", "./data")).resolve(),
             thread_auto_archive_minutes=auto_archive,
@@ -158,9 +185,7 @@ class Config:
             archipelago_room_startup_timeout_seconds=_int("ARCHIPELAGO_ROOM_STARTUP_TIMEOUT_SECONDS", 60, minimum=1),
             archipelago_upload_max_bytes=_int("ARCHIPELAGO_UPLOAD_MAX_MB", 63, minimum=1) * 1024 * 1024,
             archipelago_host_cooldown_seconds=_int("ARCHIPELAGO_HOST_COOLDOWN_SECONDS", 10, minimum=0),
-            # Nombre que se muestra en el panel de estado ("Lo tiene encendido X").
             operator_name=(os.getenv("OPERATOR_NAME", "").strip() or socket.gethostname())[:60],
-            # El panel con el botón "Crear Archipelago" ya no se publica por defecto (usa /archipelago create).
             lobby_create_panel=_bool("LOBBY_CREATE_PANEL", False),
-            discord_admin_user_id=load_admin_user_id(ADMIN_SETTINGS_ROOT, os.getenv("DISCORD_ADMIN_USER_ID", "")),
+            discord_admin_user_id=LOCKED_ADMIN_USER_ID,
         )

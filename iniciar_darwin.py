@@ -295,6 +295,7 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     form = ttk.Frame(frame)
     form.pack(fill='x')
     form.columnconfigure(1, weight=1)
+    locked_fields = {"DISCORD_GUILD_ID", "ARCHIPELAGO_LOBBY_CHANNEL_ID", "DISCORD_ADMIN_USER_ID"}
     for row, (name, label) in enumerate((
         ('DISCORD_TOKEN', 'Token de Discord'), ('DISCORD_GUILD_ID', 'ID del servidor'),
         ('ARCHIPELAGO_LOBBY_CHANNEL_ID', 'ID del canal del bot'), ('OPERATOR_NAME', 'Tu nombre'),
@@ -302,8 +303,10 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
     )):
         ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', padx=(0, 10), pady=4)
         value = tk.StringVar(value=values.get(name, ''))
-        ttk.Entry(form, textvariable=value, show='*' if name == 'DISCORD_TOKEN' else '').grid(
-            row=row, column=1, sticky='ew', pady=4)
+        entry = ttk.Entry(form, textvariable=value, show='*' if name == 'DISCORD_TOKEN' else '')
+        if name in locked_fields:
+            entry.configure(state='disabled')
+        entry.grid(row=row, column=1, sticky='ew', pady=4)
         entries[name] = value
     ttk.Label(
         frame,
@@ -329,14 +332,15 @@ def configurar(root: Path, parent=None, *, force: bool = False) -> bool:
             messagebox.showerror('Configuración', str(exc), parent=window)
             return
         try:
+            from config import save_encrypted_token
             path = root / '.env'
             if not path.exists():
                 shutil.copyfile(root / '.env.example', path)
-            for name, value in entries.items():
-                if name != 'DISCORD_ADMIN_USER_ID':
-                    set_key(str(path), name, value.get().strip())
+            save_encrypted_token(root, entries['DISCORD_TOKEN'].get().strip())
+            set_key(str(path), 'DISCORD_TOKEN', '')
+            set_key(str(path), 'OPERATOR_NAME', entries['OPERATOR_NAME'].get().strip())
             path.chmod(0o600)
-            save_admin_user_id(root, entries['DISCORD_ADMIN_USER_ID'].get().strip())
+            save_admin_user_id(root, '')
         except (OSError, RuntimeError, ValueError) as exc:
             messagebox.showerror('No se pudo guardar la configuración', str(exc), parent=window)
             return
