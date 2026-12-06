@@ -8,3 +8,6 @@ __pycache__/
 .pytest_cache/
 .updates/
 .build-entry/
+Archipelago/
+actualizaciones/Farol_organizado.zip
+actualizaciones/Darwin_organizado.zip

@@ -19,6 +19,9 @@ def python_del_entorno(root: Path) -> Path:
 
 
 def entorno_disponible(root: Path) -> bool:
+    from runtime_common import missing_archipelago_runtime_files
+    if missing_archipelago_runtime_files(root / 'Archipelago'):
+        return False
     python = python_del_entorno(root)
     if not python.is_file():
         return False
