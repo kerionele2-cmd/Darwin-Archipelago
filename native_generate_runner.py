@@ -4,12 +4,13 @@ import argparse
 import atexit
 import builtins
 import hashlib
-import re
 import os
+import re
 import runpy
 import shutil
 import sys
 import threading
+import traceback
 import zlib
 from pathlib import Path
 
@@ -107,17 +108,7 @@ def _crc32_file(path: Path) -> str:
 
 
 def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str]) -> None:
-    """Prepare the DK64 base ROM in the directory DK64 actually sees.
-
-    ``configure_runtime`` changes the working directory to Archipelago/.  DK64's
-    APWorld checks for ``dk64.z64`` relative to that working directory before it
-    falls back to an interactive file picker. Older Farol builds copied the ROM
-    only beside the bot, so DK64 could silently wait on a hidden Windows dialog.
-
-    Farol now scans ``data/imports`` for the exact legal vanilla US big-endian
-    dump (CRC32 D44B4FC6) and copies it to both Farol's root and Archipelago's
-    runtime root. This keeps generation non-interactive and deterministic.
-    """
+    """Prepare the DK64 base ROM in the directory DK64 actually sees."""
     if not any(str(name).casefold() == "dk64" for name in override_worlds):
         return
 
@@ -125,7 +116,6 @@ def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str
     imports_dir = project_dir / "data" / "imports"
     targets = [ap_dir / "dk64.z64", project_dir / "dk64.z64"]
 
-    # Reuse any already-prepared valid target and mirror it to the other path.
     valid_source: Path | None = None
     for target in targets:
         if target.is_file():
@@ -135,8 +125,6 @@ def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str
                 break
             print(f"DARWIN_INFO:dk64_rom_target_invalid crc={crc} path={target}", flush=True)
 
-    # Accept any sensible filename in data/imports; the user does not need to
-    # rename a legally obtained ROM just for Farol. CRC decides, not filename.
     if valid_source is None and imports_dir.is_dir():
         candidates = []
         preferred = imports_dir / "dk64.z64"
@@ -184,7 +172,6 @@ def _prepare_dk64_rom(ap_dir: Path, project_dir: Path, override_worlds: list[str
     )
 
 
-
 def _md5_file(path: Path) -> str:
     h = hashlib.md5()
     with path.open("rb") as fh:
@@ -194,11 +181,7 @@ def _md5_file(path: Path) -> str:
 
 
 def _players_need_core_oot(players_dir: Path) -> bool:
-    """Return True only for the core `Ocarina of Time` world.
-
-    Do not trigger on community worlds whose names merely contain the words
-    Ocarina of Time (for example the Master Quest Water Temple variant).
-    """
+    """Return True only for the core `Ocarina of Time` world."""
     game_value = re.compile(
         r"^\s*game\s*:\s*[\"']?Ocarina of Time[\"']?\s*(?:#.*)?$",
         re.IGNORECASE | re.MULTILINE,
@@ -219,17 +202,7 @@ def _players_need_core_oot(players_dir: Path) -> bool:
 
 
 def _prepare_oot_rom(ap_dir: Path, user_dir: Path, project_dir: Path, players_dir: Path) -> None:
-    """Make the legal OoT v1.0 base ROM available to core OoT generation.
-
-    Archipelago's core OoT world uses a UserFilePath whose default/copy target is
-    `The Legend of Zelda - Ocarina of Time.z64`. In Farol, `Utils.user_path` is
-    redirected to the per-session runtime/user directory, so a normal desktop
-    host.yaml ROM setting is not automatically visible there. Without a ROM,
-    Archipelago opens a file picker; Farol intentionally blocks hidden pickers.
-
-    Scan data/imports for a user-provided legal ROM, validate it against the MD5
-    hashes accepted by core OoT, and mirror it into the paths Archipelago resolves.
-    """
+    """Make the legal OoT v1.0 base ROM available to core OoT generation."""
     if not _players_need_core_oot(players_dir):
         return
 
@@ -299,14 +272,9 @@ def _prepare_oot_rom(ap_dir: Path, user_dir: Path, project_dir: Path, players_di
         flush=True,
     )
 
-def _install_noninteractive_dialog_guard():
-    """Fail fast instead of waiting forever on a hidden ROM/file picker.
 
-    Community APWorlds sometimes open a native selector when a required local
-    file is missing. That is fine in Archipelago's desktop UI, but a Discord bot
-    can sit at 30% for hours because nobody sees the dialog. The generator should
-    either have everything it needs or stop immediately with a useful traceback.
-    """
+def _install_noninteractive_dialog_guard():
+    """Fail fast instead of waiting forever on a hidden ROM/file picker."""
     restorers = []
 
     try:
@@ -352,6 +320,54 @@ def _install_noninteractive_dialog_guard():
     return restore
 
 
+def _install_executor_error_guard():
+    """Avoid hanging forever in ThreadPoolExecutor.__exit__ when an error already happened.
+
+    In Archipelago's Main.py, if an exception is raised inside ``with ThreadPoolExecutor()``
+    while a world's worker thread (for example an OoT variant in ``fill_slot_data``)
+    is waiting on a ``threading.Event`` that will never be set, ``shutdown(wait=True)``
+    deadlocks and hides the real traceback. Normal error-free runs keep standard waiting.
+    """
+    aborted = False
+    try:
+        import concurrent.futures
+        cls = concurrent.futures.ThreadPoolExecutor
+        has_own = "__exit__" in cls.__dict__
+        original_exit = cls.__exit__
+
+        def guarded_exit(self, exc_type, exc_val, exc_tb):  # type: ignore[no-untyped-def]
+            nonlocal aborted
+            if exc_type is None:
+                return original_exit(self, exc_type, exc_val, exc_tb)
+            aborted = True
+            print(
+                f"DARWIN_INFO:executor_abort_on_error={getattr(exc_type, '__name__', exc_type)}",
+                flush=True,
+            )
+            try:
+                self.shutdown(wait=False, cancel_futures=True)
+            except TypeError:
+                self.shutdown(wait=False)
+            except Exception:
+                pass
+            return False
+
+        cls.__exit__ = guarded_exit  # type: ignore[method-assign]
+
+        def restore() -> None:
+            if has_own:
+                cls.__exit__ = original_exit  # type: ignore[method-assign]
+            else:
+                try:
+                    delattr(cls, "__exit__")
+                except AttributeError:
+                    pass
+
+        return restore, (lambda: aborted)
+    except Exception:
+        return (lambda: None), (lambda: False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--archipelago-dir", required=True)
@@ -385,6 +401,7 @@ def main() -> int:
     print("DARWIN_STAGE:loading_runtime", flush=True)
     hidden = configure_runtime(ap_dir, user_dir, set(args.override_world))
     restore_dialogs = _install_noninteractive_dialog_guard()
+    restore_executor, executor_aborted = _install_executor_error_guard()
     print("DARWIN_INFO:noninteractive_dialog_guard=enabled", flush=True)
     print("DARWIN_STAGE:runtime_ready", flush=True)
     if hidden:
@@ -394,12 +411,6 @@ def main() -> int:
 
     generate_py = ap_dir / "Generate.py"
 
-    # Generate.py resolves *relative* weights/meta paths against
-    # --player_files_path. Passing an empty string therefore becomes the
-    # Players directory itself, which exists, and Generate.py then tries to
-    # open that directory as if it were a YAML file.  Use absolute, guaranteed
-    # non-existent sentinel paths instead. This keeps host.yaml weights/meta
-    # isolated without accidentally turning Players/ into a weights file.
     disabled_weights = (user_dir / "__darwin_no_external_weights__.yaml").resolve()
     disabled_meta = (user_dir / "__darwin_no_external_meta__.yaml").resolve()
     for sentinel in (disabled_weights, disabled_meta):
@@ -432,12 +443,40 @@ def main() -> int:
     atexit.register = safe_register  # type: ignore[assignment]
     sys.argv = argv
     print("DARWIN_STAGE:generate_start", flush=True)
+    failed_with_aborted_executor = False
+    exit_code = 0
     try:
         with protect_archipelago_binary_dependencies(ap_dir):
             runpy.run_path(str(generate_py), run_name="__main__")
+    except SystemExit as exc:
+        if exc.code in (None, 0):
+            return 0
+        if executor_aborted():
+            failed_with_aborted_executor = True
+            if isinstance(exc.code, str):
+                print(exc.code, file=sys.stderr, flush=True)
+            exit_code = exc.code if isinstance(exc.code, int) and exc.code != 0 else 1
+        else:
+            raise
+    except BaseException:
+        if executor_aborted():
+            failed_with_aborted_executor = True
+            traceback.print_exc()
+            exit_code = 1
+        else:
+            raise
     finally:
+        restore_executor()
         restore_dialogs()
         atexit.register = real_register  # type: ignore[assignment]
+
+    if failed_with_aborted_executor:
+        # Bypass concurrent.futures.thread._python_exit, which would otherwise join
+        # orphaned worker threads forever after the error traceback was already printed.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(exit_code)
+
     print("DARWIN_STAGE:generate_complete", flush=True)
     return 0
 

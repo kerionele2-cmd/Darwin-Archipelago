@@ -26,6 +26,7 @@ _CONSOLE_CHUNK_BYTES = 16 * 1024
 console_log = logging.getLogger("darwin.generacion")
 GENERATION_READ_POLL_SECONDS = 5.0
 GENERATION_SILENCE_NOTICE_SECONDS = 60.0
+_FATAL_HANG_GRACE_SECONDS = 20.0
 _STAGE_MARKERS = (
     ("DARWIN_STAGE:runner_start", 18, "Arrancando el generador de Archipelago"),
     ("DARWIN_STAGE:checking_local_files", 20, "Comprobando archivos locales requeridos"),
@@ -75,17 +76,10 @@ class GenerationEngine:
     def __init__(self, config: Config, store: SessionStore):
         self.config = config
         self.store = store
-        # Archipelago's source tree and custom_worlds scan are process-global at
-        # import time. Child processes are isolated, but serialize staging/generation
-        # to keep disk and CPU usage predictable on Windows.
         self._generation_lock = asyncio.Lock()
-        # Track queued/running jobs so Discord can stop them safely.  The active
-        # subprocess may be the preflight runner or Generate.py itself.
         self._active_keys: set[str] = set()
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_processes: dict[str, asyncio.subprocess.Process] = {}
-        # Hint readers are optional and may run while the next seed is queued.
-        # Never replace the generator's process handle with a reader's handle.
         self._hint_processes: dict[str, asyncio.subprocess.Process] = {}
         self._hint_build_locks: dict[str, asyncio.Lock] = {}
         self._hint_reader_lock = asyncio.Lock()
@@ -123,7 +117,6 @@ class GenerationEngine:
             if not src.exists():
                 raise GenerationError(f"Falta el APWorld `{rec.filename}` en disco.")
             stage_name = f"{rec.package_root}.apworld" if rec.package_root else rec.filename
-            # Keep the package's exact inferred root spelling. Do not repack or edit it.
             folded = stage_name.casefold()
             if folded in staged:
                 raise GenerationError(
@@ -133,8 +126,6 @@ class GenerationEngine:
             staged[folded] = rec.filename
             self._copy_verified_input(src, world_dir / stage_name, rec.sha256)
             override_stems.append(Path(stage_name).stem)
-        # Only retire a previous result after every input was copied and checked.
-        # A missing/changed input must leave that previous archive available.
         for p in out.iterdir():
             if p.is_file():
                 p.unlink()
@@ -155,8 +146,6 @@ class GenerationEngine:
             if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
                 raise GenerationError(f'El archivo `{source.name}` cambió durante la preparación. Vuelve a intentarlo cuando termine de copiarse.')
             if expected and re.fullmatch(r'[a-fA-F0-9]{64}', expected) and digest.hexdigest() != expected.lower():
-                # Confirm a stable mismatch; never blame a transient read or a
-                # changing file. Normal copies require no extra disk pass.
                 again = hashlib.sha256()
                 with source.open('rb') as incoming:
                     for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
@@ -193,8 +182,6 @@ class GenerationEngine:
     async def _terminate_process(self, process: asyncio.subprocess.Process) -> None:
         if process.returncode is not None:
             return
-        # On Windows, taskkill /T also closes child processes/dialogs spawned by
-        # community worlds.  Fall back to Process.kill everywhere else.
         if os.name == "nt" and process.pid:
             try:
                 killer = await asyncio.create_subprocess_exec(
@@ -245,8 +232,6 @@ class GenerationEngine:
         process = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(Path(__file__).resolve().parent),
-            # The desktop supervisor reserves the bot's stdin as its lifetime
-            # pipe. Workers must never inherit it or wait for console input.
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -294,6 +279,53 @@ class GenerationEngine:
             raise GenerationError(f"Preflight de Archipelago falló: {fatal}")
         return payload
 
+    @staticmethod
+    def _is_diagnostic_only_chunk(chunk: bytes) -> bool:
+        """Return True when a chunk contains only periodic stack-snapshot diagnostics."""
+        text = chunk.decode("utf-8", errors="replace").strip()
+        if not text:
+            return True
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines:
+            return True
+        if lines[0].startswith("DARWIN_DIAGNOSTIC:stack_snapshot"):
+            return all(
+                line.startswith((
+                    "DARWIN_DIAGNOSTIC:",
+                    "Thread ",
+                    "File ",
+                    "[diagnóstico limitado",
+                    "[máximo de ",
+                ))
+                for line in lines
+            )
+        return all(line.startswith("DARWIN_INFO:diagnostic_stack=") for line in lines)
+
+    @staticmethod
+    def _strip_diagnostic_snapshots(text: str) -> str:
+        """Remove periodic stack snapshots so they never push real errors out of diagnosis."""
+        out: list[str] = []
+        skipping = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("DARWIN_DIAGNOSTIC:stack_snapshot"):
+                skipping = True
+                continue
+            if skipping:
+                if (
+                    not stripped
+                    or stripped.startswith((
+                        "Thread ",
+                        "File ",
+                        "[diagnóstico limitado",
+                        "[máximo de ",
+                    ))
+                ):
+                    continue
+                skipping = False
+            out.append(line)
+        return "\n".join(out)
+
     async def _run_attempt(
         self,
         *,
@@ -310,9 +342,6 @@ class GenerationEngine:
     ) -> tuple[int, str]:
         cmd = [
             sys.executable,
-            # Archipelago's release build uses optimize=1 (setup.py). Match
-            # that mode in this child instead of enabling source/debug-only
-            # assertions that are absent from the official desktop generator.
             "-O",
             str(Path(__file__).resolve().with_name("native_generate_runner.py")),
             "--archipelago-dir", str(self.config.archipelago_dir),
@@ -331,8 +360,6 @@ class GenerationEngine:
 
         self._check_cancelled(key)
         generation_env = self._env()
-        # Pin exactly level 1: an inherited -OO environment would also discard
-        # docstrings that community worlds may use. The bot itself stays normal.
         generation_env["PYTHONOPTIMIZE"] = "1"
         console_log.info("Generación %s: iniciando el proceso de Archipelago (optimización 1).", key)
         process = await asyncio.create_subprocess_exec(
@@ -348,25 +375,18 @@ class GenerationEngine:
         console_log.info("Generación %s: proceso creado, PID %s; esperando su primera salida.", key, process.pid)
         assert process.stdout is not None
         started = time.monotonic()
-        # Buffer acotado: un multi grande puede escribir cientos de MB de log. Se conserva el
-        # inicio (versión/worlds cargados) y el final (traceback), que es lo que sirve al diagnóstico.
         head_buf = bytearray()
         tail_buf = bytearray()
         dropped = 0
         tail = b""
         last_activity = started
         last_wait_notice = started
+        fatal_marker_at: float | None = None
         stage_seen: set[str] = set()
         current_percent = 18
         current_label = "Esperando la primera salida del generador"
 
-        # Some community worlds can spend several minutes doing CPU-heavy work
-        # without writing anything to stdout. Silence is therefore not proof that
-        # Archipelago is frozen. Older Farol builds killed a healthy generation
-        # after 180 seconds with no output, which is especially common on large
-        # multiworlds. Keep a generous hard cap for genuinely stuck processes, but
-        # never terminate only because stdout is quiet.
-        hard_timeout = max(float(self.config.generation_timeout_seconds), 3600.0)
+        hard_timeout = max(float(self.config.generation_timeout_seconds), 1800.0)
         read_poll = GENERATION_READ_POLL_SECONDS
 
         while True:
@@ -388,8 +408,22 @@ class GenerationEngine:
                     log_path=log_path,
                 )
 
-            # Keep the Discord progress message informative during long silent
-            # phases without treating the silence as an error.
+            # Safety net: if Archipelago already emitted a fatal accessibility error
+            # and then hung silently on a deadlocked worker thread, cut it promptly
+            # so Discord receives the real error instead of waiting forever.
+            if fatal_marker_at is not None and now - last_activity >= _FATAL_HANG_GRACE_SECONDS:
+                console_log.info(
+                    "Generación %s: el proceso quedó bloqueado tras un error fatal de accesibilidad; "
+                    "cerrando para mostrar el error real.",
+                    key,
+                )
+                await self._terminate_process(process)
+                if self._active_processes.get(key) is process:
+                    self._active_processes.pop(key, None)
+                log_text = self._join_log(head_buf, tail_buf, dropped)
+                log_text += "\nDARWIN_DEADLOCK_ABORT: process hung after fatal accessibility failure.\n"
+                return 1, log_text
+
             if (now - last_activity >= GENERATION_SILENCE_NOTICE_SECONDS
                     and now - last_wait_notice >= GENERATION_SILENCE_NOTICE_SECONDS):
                 last_wait_notice = now
@@ -413,10 +447,8 @@ class GenerationEngine:
                 continue
             if not chunk:
                 break
-            last_activity = time.monotonic()
-            # Forward actual stdout/stderr to the panel while generation is
-            # running. Oversized chunks keep their beginning and end for the
-            # live view; the diagnostic buffer below retains the original.
+            if not self._is_diagnostic_only_chunk(chunk):
+                last_activity = time.monotonic()
             self._log_console_chunk(key, chunk)
             if len(head_buf) < _LOG_HEAD_BYTES:
                 head_buf += chunk[: _LOG_HEAD_BYTES - len(head_buf)]
@@ -425,10 +457,11 @@ class GenerationEngine:
                 cut = len(tail_buf) - _LOG_TAIL_BYTES
                 del tail_buf[:cut]
                 dropped += cut
-            # Solo se buscan los marcadores de etapa en bytes sobre el trozo nuevo más una cola
-            # corta (sin decodificar 256 KiB a texto por cada lectura de 64 KiB).
+
+            scan = tail + chunk
+            if fatal_marker_at is None and b"Location Accessibility requirements not fulfilled." in scan:
+                fatal_marker_at = time.monotonic()
             if len(stage_seen) < len(_STAGE_MARKERS):
-                scan = tail + chunk
                 for marker, pct, label in _STAGE_MARKERS:
                     if marker not in stage_seen and marker.encode() in scan:
                         stage_seen.add(marker)
@@ -437,15 +470,14 @@ class GenerationEngine:
                             current_label = label.format(spoiler="con spoiler" if spoiler else "sin spoiler")
                             if progress:
                                 await progress(current_percent, current_label)
-                tail = scan[-64:]
+            tail = scan[-96:]
+
         rc = await process.wait()
         if self._active_processes.get(key) is process:
             self._active_processes.pop(key, None)
         self._check_cancelled(key)
         log_text = self._join_log(head_buf, tail_buf, dropped)
         if rc != 0:
-            # Native failures may produce no Python traceback at all. Preserve
-            # the OS exit code, especially Windows NTSTATUS access violations.
             log_text += f"\nDARWIN_PROCESS_EXIT: returncode={rc} hex=0x{rc & 0xFFFFFFFF:08X}\n"
         return rc, log_text
 
@@ -463,10 +495,7 @@ class GenerationEngine:
 
     @staticmethod
     def _join_log(head: bytearray, tail: bytearray, dropped: int) -> str:
-        """Reconstruye el log a partir del inicio guardado y del final guardado.
-
-        `tail` cubre los bytes [dropped, total) del flujo y `head` los primeros len(head).
-        """
+        """Reconstruye el log a partir del inicio guardado y del final guardado."""
         if dropped == 0:
             data = bytes(tail)
         elif dropped <= len(head):
@@ -485,7 +514,14 @@ class GenerationEngine:
         candidates = []
         for line in log_text.splitlines():
             s = line.strip()
-            if any(k in s for k in ("FillError", "Exception:", "ValueError:", "OptionError:", "RuntimeError:")):
+            if any(k in s for k in (
+                "FillError",
+                "Location Accessibility requirements not fulfilled",
+                "Exception:",
+                "ValueError:",
+                "OptionError:",
+                "RuntimeError:",
+            )):
                 candidates.append(s)
         return candidates[-1] if candidates else ""
 
@@ -507,12 +543,9 @@ class GenerationEngine:
         )
 
     def _diagnose(self, key: str, log_text: str) -> str:
-        compact = log_text[-16000:]
+        clean_log = self._strip_diagnostic_snapshots(log_text)
+        compact = clean_log[-16000:]
 
-        # A previous Farol build disabled external weights with an empty
-        # string. Archipelago resolves relative paths against Players/, so the
-        # empty value became the Players directory and was then opened as a
-        # YAML. Never blame a community APWorld for this internal runner error.
         if (
             re.search(r"Failed to read weights \([^\r\n]*[\\/]Players[\\/]?\)", compact, re.I)
             or re.search(r"ValueError: File [^\r\n]*[\\/]Players[\\/]? is invalid", compact, re.I)
@@ -523,10 +556,6 @@ class GenerationEngine:
                 "Actualiza `native_generate_runner.py`, reinicia Farol y vuelve a generar."
             )
 
-        # DK64 v1.5.8 validates the base ROM during stage_assert_generate.
-        # The traceback necessarily contains dk64.apworld, but in this case the
-        # APWorld loaded correctly; the actual problem is the local ROM. Diagnose
-        # that before the generic APWorld attribution below.
         if (
             "DARWIN_ERROR:dk64_rom_invalid" in compact
             or "Invalid DK64 ROM file" in compact
@@ -559,7 +588,6 @@ class GenerationEngine:
                 "Archipelago y la preparará sin abrir ventanas ocultas."
             )
 
-        # A console prompt cannot be answered through the desktop lifetime pipe.
         if "EOFError: EOF when reading a line" in compact:
             return (
                 "El generador intentó pedir una respuesta por consola. Farol no puede contestar "
@@ -567,7 +595,6 @@ class GenerationEngine:
                 "en CMD / Consola o en `generation_error.log`."
             )
 
-        # Exact player/YAML path from Generate.py diagnostics.
         m = re.search(r"File ([^\r\n]+?\.(?:yaml|yml))(?: document #\d+)? .*? is invalid", compact, re.I)
         if not m:
             m = re.search(r"Exception reading settings in file ([^\r\n]+?\.(?:yaml|yml))", compact, re.I)
@@ -587,17 +614,11 @@ class GenerationEngine:
                     f"El generador señala el YAML **{actual_name}**. Farol no lo modificó; "
                     "corrígelo o quítalo y vuelve a generar."
                 )
-            # Generate.py can inherit weights/meta paths from host.yaml.  Those
-            # files are not session inputs and must never be blamed on a player.
             return (
                 f"Archipelago intentó cargar el YAML externo **{raw_name}**, que no pertenece a este Archi. "
                 "Farol aisló la generación para que no use weights/meta globales; reinicia el bot y vuelve a generar."
             )
 
-        # Only attribute a generation failure to an APWorld when its filename
-        # occurs inside the *final traceback*. Startup warnings (for example an
-        # old/missing manifest warning) are not proof that the APWorld caused
-        # the fatal exception.
         tb_pos = compact.rfind("Traceback (most recent call last):")
         fatal_region = compact[tb_pos:] if tb_pos >= 0 else ""
         ap_names = [rec.filename for rec in self.store.apworld_records(key)]
@@ -608,7 +629,36 @@ class GenerationEngine:
                 version = f" · versión: `{rec.world_version}`" if rec and rec.world_version else ""
                 return f"El error apunta al APWorld **{name}**{extra}{version}. Farol no lo reparó ni reempaquetó; revisa esa versión."
 
-        # Fill errors usually include the affected slot in parentheses.
+        if "Location Accessibility requirements not fulfilled" in compact:
+            missing_match = re.search(r"Missing:\s*\[([^\r\n]+)\]", compact, re.I)
+            missing_summary = ""
+            if missing_match:
+                raw_missing = " ".join(missing_match.group(1).split())
+                if len(raw_missing) > 260:
+                    raw_missing = raw_missing[:260].rsplit(",", 1)[0] + ", …"
+                missing_summary = f" Ubicaciones inaccesibles: `{raw_missing}`."
+            slot_match = re.search(r"Missing:.*?\(([^()\r\n]+)\)", compact, re.I | re.S)
+            if slot_match:
+                slot = slot_match.group(1).strip()
+                for rec in self.store.yaml_records(key):
+                    if any(s.casefold() == slot.casefold() for s in rec.slots):
+                        game = ""
+                        try:
+                            idx = [s.casefold() for s in rec.slots].index(slot.casefold())
+                            if rec.games:
+                                game = rec.games[min(idx, len(rec.games) - 1)]
+                        except Exception:
+                            pass
+                        game_txt = f" ({game})" if game else ""
+                        return (
+                            f"Error de accesibilidad en el slot **{slot}**{game_txt}, cargado desde **{rec.filename}**."
+                            f"{missing_summary} Revisa ese YAML o la versión de su APWorld; Farol no cambia su lógica."
+                        )
+            return (
+                "Archipelago falló la comprobación de accesibilidad (`Location Accessibility requirements not fulfilled`)."
+                f"{missing_summary} Revisa los YAML/APWorlds indicados en `generation_error.log`."
+            )
+
         m = re.search(r"Missing:.*?\(([^()\r\n]+)\)", compact, re.I | re.S)
         if m:
             slot = m.group(1).strip()
@@ -632,8 +682,6 @@ class GenerationEngine:
                 "Revisa `generation_error.log` para identificar la última fase; "
                 "el registro no señala un YAML/APWorld concreto."
             )
-        # The startup marker can precede megabytes of world/progress output.
-        # Its absence from the traceback tail does not mean isolation failed.
         if "external_weights_meta=disabled_sentinel" not in log_text:
             return (
                 "El generador terminó antes de confirmar su preparación. "
@@ -669,16 +717,12 @@ class GenerationEngine:
                         + "\nDarwin no intentará generar hasta que vuelvas a extraer el REMAKE completo."
                     )
                 if progress: await progress(5, "Preparando archivos")
-                # rmtree + copia de APWorlds (cientos de MB) fuera del event loop: antes congelaba
-                # el bot (latidos del gateway, botones) durante la preparación.
                 async with self.store.lock(key):
                     self.store.freeze_inputs(key)
                     preparation = asyncio.create_task(asyncio.to_thread(self._prepare_workspace, key))
                     try:
                         workspace = await asyncio.shield(preparation)
                     except asyncio.CancelledError:
-                        # A cancelled await does not stop a disk-copy thread.
-                        # Keep the session frozen until it actually finishes.
                         while not preparation.done():
                             try:
                                 await asyncio.shield(preparation)
@@ -690,10 +734,6 @@ class GenerationEngine:
                             preparation.exception()
                         raise
                 players, user_dir, out, override_stems, player_count = workspace
-                # Modo rápido: no cargamos todos los APWorlds una segunda vez en un
-                # proceso de preflight. Generate.py ya valida los mismos worlds/YAML y
-                # produce un diagnóstico completo si algo falla. En multis grandes,
-                # eliminar esa segunda importación reduce bastante el tiempo total.
                 if progress: await progress(18, "Modo rápido: validación integrada en la generación")
 
                 attempts = 1 if seed is not None else 3
@@ -721,9 +761,6 @@ class GenerationEngine:
                         try: self.store.generation_log_path(key).unlink()
                         except FileNotFoundError: pass
                         self.store.set_generation(key, archive=archive)
-                        # El catálogo de hints no es necesario para entregar/hostear
-                        # la seed. /hint ya sabe construirlo bajo demanda. No hagamos
-                        # esperar a todo el Discord por un paso opcional.
                         catalog_ready = self.hint_catalog(key) is not None
                         if progress: await progress(100, "Generación completada")
                         return GenerationResult(
@@ -732,20 +769,26 @@ class GenerationEngine:
                             log_tail=full_log[-8000:],
                             attempts=attempt,
                             hint_catalog_ready=catalog_ready,
-                            # Not prepared yet is normal lazy initialization,
-                            # not a failed attempt to read the seed.
                             hint_catalog_error=None,
                         )
 
                     signature = self._failure_signature(log_text)
-                    # Retry only stochastic Fill failures. Anything else is deterministic
-                    # enough that retrying merely hides the real broken input.
                     retryable = "Fill.FillError" in log_text and seed is None
                     if not retryable:
                         break
                     if signature and signature == previous_signature:
                         break
                     previous_signature = signature
+                    if attempt < attempts:
+                        console_log.info(
+                            "Generación %s: intento %d/%d falló con FillError (%s); probando con otra seed.",
+                            key, attempt, attempts, signature or "sin detalle",
+                        )
+                        if progress:
+                            await progress(
+                                26,
+                                f"Intento {attempt}/{attempts} falló por FillError; probando otra seed ({attempt + 1}/{attempts})",
+                            )
 
                 full_log = "\n\n".join(logs)
                 log_path = self.store.generation_log_path(key)
@@ -753,7 +796,6 @@ class GenerationEngine:
                 log_path.write_text(full_log, encoding="utf-8", errors="replace")
                 raise GenerationError(self._diagnose(key, full_log), log_path=log_path)
 
-            
         finally:
             process = self._active_processes.pop(key, None)
             if process is not None and process.returncode is None:
@@ -804,8 +846,6 @@ class GenerationEngine:
             existing = self.hint_catalog(key)
             if existing is not None and not force:
                 return existing
-            # Existing multiworlds can all be restored at startup. Keep optional
-            # readers serial instead of starting many large subprocesses at once.
             async with self._hint_reader_lock:
                 if self._catalog_source(key, archive) != source:
                     raise GenerationError("La generación cambió antes de preparar los hints; se descartó la lectura anterior.")
@@ -856,16 +896,12 @@ class GenerationEngine:
         target = self.store.hint_catalog_path(key)
         temporary: Path | None = None
         try:
-            # Use a unique same-directory file; a partial JSON must never become
-            # the live index, and failed reads must not overwrite a newer seed.
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", prefix=".hint-catalog-", suffix=".tmp",
                 dir=target.parent, delete=False,
             ) as output:
                 temporary = Path(output.name)
                 json.dump(payload, output, ensure_ascii=False, indent=2)
-            # No await between validation and replacement: session mutations
-            # share this event loop, so publication cannot race another seed.
             if self._catalog_source(key, archive) != source:
                 raise GenerationError("La generación cambió mientras se preparaban los hints; se descartó el catálogo anterior.")
             temporary.replace(target)
