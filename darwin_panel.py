@@ -1,8 +1,9 @@
-"""Farol Panel: ventana para encender y apagar el bot (sin tocar la consola).
+"""Farol Panel: ventana para encender y apagar el bot en modo local.
 
 - ENCENDER: arranca bot.py en segundo plano y muestra su registro aquí.
-- APAGAR: lo apaga con calma y avisa "apagado" en el canal del lobby.
-- Cerrar la ventana: apaga el bot y avisa igual; el supervisor cubre cierres forzados.
+- APAGAR: lo apaga con calma.
+- Cerrar la ventana: apaga el bot automáticamente; el supervisor cubre cierres forzados.
+- Pestaña Sesiones: enlaces de sala/seed/tracker, consola de administrador directa y acceso de dueño para el navegador.
 """
 from __future__ import annotations
 
@@ -12,12 +13,14 @@ if __name__ == "__main__":
     from iniciar_darwin import main
     raise SystemExit(main(["--panel"]))
 
-import sys
-import os
+import asyncio
+import json
 import queue
-import subprocess
+import sys
 import threading
 import time
+from types import SimpleNamespace
+import webbrowser
 from pathlib import Path
 
 try:
@@ -38,7 +41,11 @@ from bot_runner import CONFLICT_EXIT_CODE, BotRunner, RunnerError
 from app_icon import apply_window_icon, set_taskbar_identity
 from session_actions import read_result, submit_action
 from session_overview import SessionFile, SessionOverview, SessionSnapshot, read_session_snapshot
-from status_panel import release_panel
+
+try:
+    from status_panel import release_panel
+except ImportError:
+    release_panel = None
 
 ROOT = Path(__file__).resolve().parent
 MAX_LOG_LINES = 1500
@@ -54,8 +61,73 @@ STATES = {
     "off": ("APAGADO", "#c0392b", "Farol está apagado"),
     "starting": ("ENCENDIENDO…", "#d68910", "Arrancando, espera unos segundos"),
     "on": ("ENCENDIDO", "#27ae60", "Farol está funcionando"),
-    "stopping": ("APAGANDO…", "#d68910", "Apagando y avisando en Discord"),
+    "stopping": ("APAGANDO…", "#d68910", "Deteniendo el bot…"),
 }
+
+
+def _read_owner_session_cookie(data_dir: Path) -> str | None:
+    """Read the Archipelago WebHost owner session cookie stored locally by Farol."""
+    cookie_file = Path(data_dir) / ".archipelago-webhost-session.json"
+    if not cookie_file.is_file():
+        return None
+    try:
+        payload = json.loads(cookie_file.read_text(encoding="utf-8-sig"))
+        cookies = payload.get("cookies") if isinstance(payload, dict) else None
+        raw = cookies.get("session") if isinstance(cookies, dict) else None
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _read_room_links(data_dir: Path, key: str, webhost_url: str) -> dict[str, str]:
+    """Read room_url, seed_url, address and tracker_url for a session locally."""
+    info = {"room_url": "", "seed_url": "", "address": "", "tracker_url": ""}
+    session_dir = Path(data_dir) / "sessions" / key
+
+    loaded_room = None
+    try:
+        from archipelago_webhost import ArchipelagoWebHost
+        cfg = SimpleNamespace(
+            data_dir=Path(data_dir),
+            archipelago_webhost_url=(webhost_url or "https://archipelago.gg").strip().rstrip("/"),
+            archipelago_webhost_timeout_seconds=15,
+            archipelago_room_startup_timeout_seconds=60,
+            archipelago_upload_max_bytes=63 * 1024 * 1024,
+            archipelago_host_cooldown_seconds=10,
+        )
+        loaded_room = ArchipelagoWebHost(cfg).load_room(key)
+    except Exception:
+        loaded_room = None
+
+    if loaded_room is not None:
+        info["room_url"] = str(getattr(loaded_room, "room_url", "") or "").strip()
+        info["seed_url"] = str(getattr(loaded_room, "seed_url", "") or "").strip()
+        info["address"] = str(getattr(loaded_room, "address", "") or "").strip()
+    else:
+        room_file = session_dir / "hosted-room.json"
+        if room_file.is_file():
+            try:
+                raw = json.loads(room_file.read_text(encoding="utf-8-sig"))
+                if isinstance(raw, dict):
+                    info["room_url"] = str(raw.get("room_url") or "").strip()
+                    info["seed_url"] = str(raw.get("seed_url") or "").strip()
+                    info["address"] = str(raw.get("address") or "").strip()
+            except (OSError, ValueError, TypeError):
+                pass
+
+    state_file = session_dir / "state.json"
+    if state_file.is_file():
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8-sig"))
+            ui = state.get("ui") if isinstance(state, dict) else None
+            if isinstance(ui, dict):
+                info["tracker_url"] = str(ui.get("tracker_url") or "").strip()
+        except (OSError, ValueError, TypeError):
+            pass
+
+    return info
 
 
 class App:
@@ -64,23 +136,26 @@ class App:
         self.env = self.runner.environment
         self.stopping = False
         self._closing = False
-        self._update_restarting = False
         self._session_updates: queue.Queue[tuple[Path, SessionSnapshot]] = queue.Queue()
         self._sessions_loading = False
         self._next_session_refresh = 0.0
         self._session_snapshot: SessionSnapshot | None = None
         self._sessions_by_key: dict[str, SessionOverview] = {}
+        self._current_room_links: dict[str, str] = {"room_url": "", "seed_url": "", "address": "", "tracker_url": ""}
         self._configuring = False
         self._pending_action: dict | None = None
         self._action_updates: queue.Queue[dict] = queue.Queue()
         self._action_worker_running = False
         self._next_action_poll = 0.0
+        self._console_cmd_busy = False
+        self._console_cmd_updates: queue.Queue[tuple[bool, str]] = queue.Queue()
+
         set_taskbar_identity()
         self.root = tk.Tk()
         apply_window_icon(self.root)
         self.root.title("Farol")
-        self.root.geometry("980x700")
-        self.root.minsize(760, 540)
+        self.root.geometry("980x760")
+        self.root.minsize(780, 620)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.badge = tk.Label(self.root, font=("Segoe UI", 26, "bold"), fg="white", pady=14)
@@ -108,9 +183,8 @@ class App:
         self.log_tab = ttk.Frame(self.tabs)
         self.tabs.add(self.sessions_tab, text="Sesiones")
         self.tabs.add(self.log_tab, text="CMD / Consola")
-        self.updates_page = ttk.Frame(self.tabs)
-        self.tabs.add(self.updates_page, text="Actualizaciones")
         self._build_sessions_tab()
+
         console_actions = ttk.Frame(self.log_tab, padding=6)
         console_actions.pack(fill="x")
         ttk.Label(console_actions, text="Salida del bot y de la generación").pack(side="left")
@@ -120,30 +194,29 @@ class App:
         self.log = scrolledtext.ScrolledText(self.log_tab, height=14, font=("Consolas", 9), bg="#111", fg="#ddd",
                                              insertbackground="#ddd", state="disabled")
         self.log.pack(fill="both", expand=True)
-        from update_tab import UpdatesTab
-        self.updates = UpdatesTab(self.updates_page, ROOT,
-                                  can_install=self.can_install_update, install=self.install_update)
+
         from protection_tab import ProtectionTab
         self.protection_page = ttk.Frame(self.tabs)
-        self.tabs.add(self.protection_page, text='Protección')
+        self.tabs.add(self.protection_page, text="Protección")
         self.protection = ProtectionTab(self.protection_page, data_dir=lambda: self.runner.data_dir,
-                                        can_restore=self.can_install_update)
-        if self.updates.installation_issue:
-            self.tabs.select(self.updates_page)
+                                        can_restore=self.can_restore_data)
+
         self.render()
         self.root.after(300, self.tick)
         self._request_sessions_refresh(force=True)
 
     # ---- utilidades ----
     def _build_sessions_tab(self) -> None:
-        # Reserve the footer before the expandable trees, so its actions stay
-        # visible even when the window is reduced to its minimum height.
-        self.action_status = ttk.Label(self.sessions_tab, text="Selecciona un archivo o una sesión. El bot debe estar encendido para aplicar los cambios.", wraplength=860)
+        self.action_status = ttk.Label(
+            self.sessions_tab,
+            text="Selecciona un archivo o una sesión. El bot debe estar encendido para editar archivos o sesiones.",
+            wraplength=860,
+        )
         self.action_status.pack(side="bottom", fill="x", pady=(5, 0))
+
         actions = ttk.Frame(self.sessions_tab)
         actions.pack(side="bottom", fill="x", pady=(8, 0))
-        # Classic Tk buttons honor these colors on Windows as well; the native
-        # ttk theme can ignore custom button backgrounds.
+
         def action_button(text, command, action):
             return tk.Button(
                 actions, text=text, command=command, state="disabled",
@@ -154,35 +227,74 @@ class App:
                 relief="flat", borderwidth=0, highlightthickness=1,
                 highlightbackground=DISABLED_ACTION_BACKGROUND, highlightcolor="#111827",
             )
+
         self.btn_remove_session = action_button("Eliminar sesión seleccionada", self.remove_selected_session, "delete_session")
         self.btn_remove_session.pack(side="left")
         self.btn_remove_file = action_button("Eliminar archivo seleccionado", self.remove_selected_file, "remove_input")
         self.btn_remove_file.pack(side="left", padx=8)
         self.btn_reset_session = action_button("Volver a preparación", self.reset_selected_session, "reset_session")
         self.btn_reset_session.pack(side="left")
+
+        # Panel de enlaces de Archipelago y consola de administrador
+        admin_box = ttk.LabelFrame(self.sessions_tab, text="Sala de Archipelago (acceso de administrador)", padding=8)
+        admin_box.pack(side="bottom", fill="x", pady=(8, 0))
+
+        self.room_links_label = ttk.Label(
+            admin_box,
+            text="Selecciona una sesión con sala generada para abrir sus enlaces o enviar comandos de administrador.",
+            wraplength=880,
+        )
+        self.room_links_label.pack(fill="x", pady=(0, 6))
+
+        links_row = ttk.Frame(admin_box)
+        links_row.pack(fill="x", pady=(0, 6))
+        self.btn_open_room = ttk.Button(links_row, text="Abrir sala", command=self.open_selected_room, state="disabled")
+        self.btn_open_room.pack(side="left")
+        self.btn_copy_room = ttk.Button(links_row, text="Copiar sala", command=self.copy_selected_room, state="disabled")
+        self.btn_copy_room.pack(side="left", padx=(6, 0))
+        self.btn_open_seed = ttk.Button(links_row, text="Abrir seed", command=self.open_selected_seed, state="disabled")
+        self.btn_open_seed.pack(side="left", padx=(10, 0))
+        self.btn_copy_seed = ttk.Button(links_row, text="Copiar seed", command=self.copy_selected_seed, state="disabled")
+        self.btn_copy_seed.pack(side="left", padx=(6, 0))
+        self.btn_open_tracker = ttk.Button(links_row, text="Abrir tracker", command=self.open_selected_tracker, state="disabled")
+        self.btn_open_tracker.pack(side="left", padx=(10, 0))
+        self.btn_browser_admin = ttk.Button(links_row, text="Admin en navegador (cookie)", command=self.show_browser_admin_help)
+        self.btn_browser_admin.pack(side="right")
+
+        cmd_row = ttk.Frame(admin_box)
+        cmd_row.pack(fill="x")
+        ttk.Label(cmd_row, text="Consola admin:").pack(side="left", padx=(0, 6))
+        self.admin_cmd_var = tk.StringVar()
+        self.admin_cmd_entry = ttk.Entry(cmd_row, textvariable=self.admin_cmd_var)
+        self.admin_cmd_entry.pack(side="left", fill="x", expand=True)
+        self.admin_cmd_entry.bind("<Return>", lambda _event: self.send_admin_console_command())
+        self.btn_send_admin_cmd = ttk.Button(cmd_row, text="Enviar comando", command=self.send_admin_console_command, state="disabled")
+        self.btn_send_admin_cmd.pack(side="left", padx=(6, 0))
+
         header = ttk.Frame(self.sessions_tab)
         header.pack(fill="x", pady=(0, 6))
         self.session_summary = ttk.Label(header, text="Leyendo sesiones…")
         self.session_summary.pack(side="left")
         ttk.Button(header, text="Actualizar", command=lambda: self._request_sessions_refresh(force=True)).pack(side="right")
+
         self.sessions_tree = self._make_tree(
             self.sessions_tab,
             (("name", "Partida", 310), ("status", "Estado", 140),
-             ("yaml", "YAML", 90), ("apworld", "APWorld", 90)), height=6,
+             ("yaml", "YAML", 90), ("apworld", "APWorld", 90)), height=5,
         )
         self.sessions_tree.bind("<<TreeviewSelect>>", self._show_selected_session)
         ttk.Label(
             self.sessions_tab,
             text="Sesiones guardadas y sus archivos. «Sala creada» no verifica la conexión de la sala.",
             wraplength=860,
-        ).pack(fill="x", pady=(5, 10))
+        ).pack(fill="x", pady=(4, 8))
         self.session_detail = ttk.Label(self.sessions_tab, text="Selecciona una partida para ver sus archivos.")
         self.session_detail.pack(fill="x", pady=(0, 5))
         self.files_tree = self._make_tree(
             self.sessions_tab,
             (("kind", "Tipo", 80), ("filename", "Archivo", 240),
              ("present", "Detectado", 100), ("slots", "Jugador / slot", 150),
-             ("games", "Juego", 210)), height=7,
+             ("games", "Juego", 210)), height=6,
         )
         self.files_tree.tag_configure("missing", foreground="#b03a2e")
         self.files_tree.tag_configure("found", foreground="#196f3d")
@@ -206,6 +318,188 @@ class App:
         horizontal.grid(row=1, column=0, sticky="ew")
         return tree
 
+    def _copy_to_clipboard(self, value: str, label: str) -> None:
+        if not value:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(value)
+        self.action_status.configure(text=f"✓ {label} copiado al portapapeles.")
+
+    def _refresh_room_links_ui(self, session: SessionOverview | None) -> None:
+        if not hasattr(self, "room_links_label"):
+            return
+        if session is None:
+            self._current_room_links = {"room_url": "", "seed_url": "", "address": "", "tracker_url": ""}
+            self.room_links_label.configure(
+                text="Selecciona una sesión con sala generada para abrir sus enlaces o enviar comandos de administrador."
+            )
+        else:
+            webhost_url = self.env.get("ARCHIPELAGO_WEBHOST_URL", "https://archipelago.gg")
+            self._current_room_links = _read_room_links(self.runner.data_dir, session.key, webhost_url)
+            room_url = self._current_room_links["room_url"]
+            seed_url = self._current_room_links["seed_url"]
+            address = self._current_room_links["address"]
+            if room_url:
+                parts = [f"Sala: {room_url}"]
+                if address:
+                    parts.append(f"Servidor: {address}")
+                if seed_url:
+                    parts.append(f"Seed: {seed_url}")
+                self.room_links_label.configure(text="  ·  ".join(parts))
+            else:
+                self.room_links_label.configure(
+                    text=f"«{session.name}» todavía no tiene sala alojada en archipelago.gg."
+                )
+        self._update_room_controls()
+
+    def _update_room_controls(self) -> None:
+        if not hasattr(self, "btn_open_room"):
+            return
+        room_url = self._current_room_links.get("room_url", "")
+        seed_url = self._current_room_links.get("seed_url", "")
+        tracker_url = self._current_room_links.get("tracker_url", "")
+        has_room = bool(room_url)
+        self.btn_open_room.configure(state="normal" if has_room else "disabled")
+        self.btn_copy_room.configure(state="normal" if has_room else "disabled")
+        self.btn_open_seed.configure(state="normal" if seed_url else "disabled")
+        self.btn_copy_seed.configure(state="normal" if seed_url else "disabled")
+        self.btn_open_tracker.configure(state="normal" if tracker_url else "disabled")
+        can_send = has_room and not self._console_cmd_busy and not self._configuring
+        self.admin_cmd_entry.configure(state="normal" if can_send else "disabled")
+        self.btn_send_admin_cmd.configure(state="normal" if can_send else "disabled")
+
+    def open_selected_room(self) -> None:
+        url = self._current_room_links.get("room_url", "")
+        if url:
+            webbrowser.open(url)
+
+    def copy_selected_room(self) -> None:
+        self._copy_to_clipboard(self._current_room_links.get("room_url", ""), "Enlace de la sala")
+
+    def open_selected_seed(self) -> None:
+        url = self._current_room_links.get("seed_url", "")
+        if url:
+            webbrowser.open(url)
+
+    def copy_selected_seed(self) -> None:
+        self._copy_to_clipboard(self._current_room_links.get("seed_url", ""), "Enlace de la seed")
+
+    def open_selected_tracker(self) -> None:
+        url = self._current_room_links.get("tracker_url", "")
+        if url:
+            webbrowser.open(url)
+
+    def show_browser_admin_help(self) -> None:
+        cookie = _read_owner_session_cookie(self.runner.data_dir)
+        base_url = (self.env.get("ARCHIPELAGO_WEBHOST_URL") or "https://archipelago.gg").strip().rstrip("/")
+
+        dialog = tk.Toplevel(self.root)
+        apply_window_icon(dialog)
+        dialog.title("Acceso de administrador en archipelago.gg")
+        dialog.geometry("620x380")
+        dialog.minsize(560, 340)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        frame = ttk.Frame(dialog, padding=18)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Ver las salas de Farol como administrador", font=("Segoe UI", 14, "bold")).pack(anchor="w")
+
+        explanation = (
+            "En archipelago.gg el enlace de la sala es el mismo para todos los jugadores. "
+            "Lo que activa la vista y consola de administrador es la cookie «session» del creador (Farol).\n\n"
+            "Cómo activarlo en tu navegador (se hace 1 sola vez):\n"
+            f"1. Abre {base_url} en tu navegador (Chrome, Edge, Opera o Firefox).\n"
+            "2. Pulsa F12 → pestaña Application (Aplicación) o Storage (Almacenamiento) → Cookies → archipelago.gg.\n"
+            "3. Pulsa «Copiar cookie de dueño» abajo, crea o edita la cookie llamada exactamente «session», pega el valor y recarga la página.\n\n"
+            "⚠ No compartas esa cookie con nadie: da control de administrador sobre todas las salas creadas por Farol."
+        )
+        ttk.Label(frame, text=explanation, wraplength=570, justify="left").pack(anchor="w", pady=(10, 14))
+
+        status_var = tk.StringVar(
+            value="Cookie de dueño detectada en data/.archipelago-webhost-session.json."
+            if cookie else "Todavía no existe la cookie de dueño (se crea automáticamente al alojar la primera sala)."
+        )
+        ttk.Label(frame, textvariable=status_var, wraplength=570, foreground="#196f3d" if cookie else "#b03a2e").pack(anchor="w", pady=(0, 12))
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill="x", side="bottom")
+
+        def copy_cookie() -> None:
+            latest = _read_owner_session_cookie(self.runner.data_dir)
+            if not latest:
+                messagebox.showwarning(
+                    "Sin cookie de dueño",
+                    "Todavía no hay una sesión guardada de archipelago.gg. Genera y aloja una sala primero.",
+                    parent=dialog,
+                )
+                return
+            self.root.clipboard_clear()
+            self.root.clipboard_append(latest)
+            status_var.set("✓ Cookie «session» copiada al portapapeles. Pégala en Cookies de archipelago.gg y recarga.")
+
+        ttk.Button(btns, text="Copiar cookie de dueño", command=copy_cookie, state="normal" if cookie else "disabled").pack(side="left")
+        ttk.Button(btns, text="Abrir archipelago.gg", command=lambda: webbrowser.open(self._current_room_links.get("room_url") or base_url)).pack(side="left", padx=8)
+        ttk.Button(btns, text="Cerrar", command=dialog.destroy).pack(side="right")
+
+    def send_admin_console_command(self) -> None:
+        if self._console_cmd_busy:
+            return
+        session = self._selected_session()
+        if session is None or not self._current_room_links.get("room_url"):
+            return
+        raw = self.admin_cmd_var.get().strip()
+        if not raw:
+            return
+        if "\n" in raw or "\r" in raw:
+            messagebox.showerror("Consola admin", "El comando debe ir en una sola línea.")
+            return
+        if raw.startswith("!"):
+            messagebox.showerror("Consola admin", "La consola de administrador usa comandos de servidor (/...), no comandos de cliente (!...).")
+            return
+        command = raw if raw.startswith("/") else "/" + raw
+
+        self._console_cmd_busy = True
+        self._update_room_controls()
+        self.action_status.configure(text=f"Enviando comando de administrador «{command}»…")
+
+        data_dir = self.runner.data_dir
+        webhost_url = (self.env.get("ARCHIPELAGO_WEBHOST_URL") or "https://archipelago.gg").strip().rstrip("/")
+        key = session.key
+        session_name = session.name
+
+        def worker() -> None:
+            try:
+                from archipelago_webhost import ArchipelagoWebHost
+                cfg = SimpleNamespace(
+                    data_dir=data_dir,
+                    archipelago_webhost_url=webhost_url,
+                    archipelago_webhost_timeout_seconds=30,
+                    archipelago_room_startup_timeout_seconds=60,
+                    archipelago_upload_max_bytes=63 * 1024 * 1024,
+                    archipelago_host_cooldown_seconds=10,
+                )
+                client = ArchipelagoWebHost(cfg)
+                asyncio.run(client.send_room_command(key, command))
+                self._console_cmd_updates.put((True, f"Comando enviado a «{session_name}»: {command}"))
+            except Exception as exc:
+                self._console_cmd_updates.put((False, f"No se pudo enviar «{command}»: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_console_cmd_updates(self) -> None:
+        while True:
+            try:
+                ok, message = self._console_cmd_updates.get_nowait()
+            except queue.Empty:
+                return
+            self._console_cmd_busy = False
+            if ok:
+                self.admin_cmd_var.set("")
+            self.action_status.configure(text=("✓ " if ok else "⚠ ") + message)
+            self.write(("— [Consola admin] " if ok else "— [Consola admin ERROR] ") + message)
+            self._update_room_controls()
+
     def _request_sessions_refresh(self, *, force: bool = False) -> None:
         if getattr(self, "_configuring", False):
             return
@@ -220,7 +514,6 @@ class App:
                 snapshot = read_session_snapshot(data_dir)
             except Exception:
                 snapshot = SessionSnapshot(error="No se pudieron actualizar las sesiones.")
-            # Worker threads only read files and write the queue, never Tk widgets.
             self._session_updates.put((data_dir, snapshot))
 
         threading.Thread(target=read, daemon=True).start()
@@ -236,6 +529,7 @@ class App:
                 self._next_session_refresh = 0.0
                 continue
             if snapshot == self._session_snapshot:
+                self._refresh_room_links_ui(self._selected_session())
                 continue
             selected = self.sessions_tree.selection()
             selected_key = selected[0] if selected else None
@@ -273,6 +567,7 @@ class App:
             self.files_tree.delete(row)
         if session is None:
             self.session_detail.configure(text="Selecciona una partida para ver sus archivos.")
+            self._refresh_room_links_ui(None)
             self._update_action_controls()
             return
         self.session_detail.configure(text=f"{session.name} · {session.status}")
@@ -286,6 +581,7 @@ class App:
             ), tags=("found" if file.present else "missing",))
             if old_key == session.key and old_file is not None and (old_file.kind, old_file.stored_filename) == (file.kind, file.stored_filename):
                 self.files_tree.selection_set(str(index))
+        self._refresh_room_links_ui(session)
         self._update_action_controls()
 
     def _selected_session(self) -> SessionOverview | None:
@@ -316,6 +612,7 @@ class App:
         if hasattr(self, "btn_reset_session"):
             session = self._selected_session()
             self._set_session_action_state(self.btn_reset_session, enabled and session and session.status != "Preparando", "reset_session")
+        self._update_room_controls()
 
     @staticmethod
     def _set_session_action_state(button, enabled, action: str) -> None:
@@ -414,7 +711,6 @@ class App:
                 result = read_result(data_dir, request_id)
                 self._action_updates.put({"result": result})
             except Exception as exc:
-                # A read failure does not prove the requested operation failed.
                 self._action_updates.put({"read_error": str(exc)})
 
         threading.Thread(target=read, daemon=True).start()
@@ -450,10 +746,7 @@ class App:
             self._update_action_controls()
 
     def _info_text(self) -> str:
-        operator = self.env.get("OPERATOR_NAME") or "este PC"
-        lobby = "panel de estado activo" if self.env.get("ARCHIPELAGO_LOBBY_CHANNEL_ID") else \
-            "sin canal de lobby: no se avisará en Discord"
-        return f"Operador: {operator}  ·  {lobby}"
+        return "Modo local privado · Apaga el bot para cambiar el token en Configuración"
 
     def write(self, text: str) -> None:
         self.log.configure(state="normal")
@@ -487,7 +780,7 @@ class App:
 
     def render(self) -> None:
         state = "stopping" if self.stopping else self.runner.state
-        repairing = getattr(getattr(self, 'protection', None), 'repairing', False)
+        repairing = getattr(getattr(self, "protection", None), "repairing", False)
         label, color, sub = STATES[state]
         self.badge.configure(text=label, bg=color)
         self.subtitle.configure(text=sub)
@@ -498,7 +791,7 @@ class App:
 
     # ---- acciones ----
     def configure_installation(self) -> None:
-        if getattr(getattr(self, 'protection', None), 'repairing', False):
+        if getattr(getattr(self, "protection", None), "repairing", False):
             return
         if self.runner.running or self.stopping or self._pending_action is not None:
             messagebox.showinfo("Configuración", "Apaga el bot antes de cambiar su configuración.")
@@ -519,9 +812,7 @@ class App:
             self._request_sessions_refresh(force=True)
 
     def turn_on(self) -> None:
-        if getattr(getattr(self, 'protection', None), 'repairing', False):
-            return
-        if getattr(self, "_update_restarting", False):
+        if getattr(getattr(self, "protection", None), "repairing", False):
             return
         try:
             self.runner.start()
@@ -547,10 +838,11 @@ class App:
         try:
             self.root.after(0, lambda: self._after_stop(result, stopped))
         except (RuntimeError, tk.TclError):
-            pass  # The closing window already waited for the same runner stop.
+            pass
 
     def _announce_off(self, *, environment=None, data_dir=None, expected_instance=None) -> str:
-        """Garantiza el aviso 🔴 aunque el bot haya muerto sin avisar (no pisa el panel de otra copia)."""
+        if release_panel is None:
+            return "detenido"
         environment = self.env if environment is None else environment
         channel = environment.get("ARCHIPELAGO_LOBBY_CHANNEL_ID", "")
         data_dir = self.runner.data_dir if data_dir is None else data_dir
@@ -571,10 +863,9 @@ class App:
         self.render()
 
     def tick(self) -> None:
-        if hasattr(self, 'protection'):
+        if hasattr(self, "protection"):
             self.protection.tick()
-        if hasattr(self, "updates"):
-            self.updates.tick()
+        self._apply_console_cmd_updates()
         self._apply_action_updates()
         self._poll_session_action()
         self._apply_session_updates()
@@ -586,14 +877,11 @@ class App:
             if code == CONFLICT_EXIT_CODE:
                 messagebox.showwarning(
                     "Farol ya está encendido",
-                    "Otra copia de Farol ya está encendida (otro PC, o se apagó hace menos de 3 minutos).\n\n"
-                    "Pídele que la apague y vuelve a intentar. Si se cayó, espera 3 minutos.")
+                    "Ya hay otra copia de Farol activa.\n\n"
+                    "Ciérrala primero o espera unos momentos antes de volver a intentarlo.")
             elif code not in (0, None):
                 self.write(f"— Farol se detuvo con código {code}. Revisa el registro de arriba. —")
             if code != CONFLICT_EXIT_CODE and getattr(self.runner, "instance_id", None):
-                # Also repair the status if Task Manager killed the supervisor
-                # while this panel survived. Capture the old identity before
-                # the user can start a new instance from this window.
                 threading.Thread(target=self._announce_off, kwargs={
                     "environment": dict(self.env), "data_dir": self.runner.data_dir,
                     "expected_instance": self.runner.instance_id,
@@ -601,46 +889,21 @@ class App:
         self.render()
         self.root.after(300, self.tick)
 
-    def can_install_update(self) -> bool:
+    def can_restore_data(self) -> bool:
         return (not self.runner.running and not self.stopping
-                and not getattr(getattr(self, 'protection', None), 'repairing', False)
+                and not getattr(getattr(self, "protection", None), "repairing", False)
                 and self._pending_action is None and not self._configuring
-                and not self._closing and not self._update_restarting)
-
-    def install_update(self) -> None:
-        if not self.can_install_update():
-            return
-        self._update_restarting = True
-        try:
-            subprocess.Popen(
-                [str(self.runner.python_path()), str(ROOT / "actualizador.py"),
-                 "--install-and-open", "--root", str(ROOT)],
-                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-        except OSError:
-            self._update_restarting = False
-            messagebox.showerror("Actualización", "No se pudo iniciar la instalación. Puedes volver a intentarlo.")
-            return
-        self._closing = True
-        if hasattr(self, "updates"):
-            self.updates.closed = True
-        self.root.destroy()
+                and not self._closing)
 
     def on_close(self) -> None:
         if getattr(self, "_closing", False):
             return
         self._closing = True
-        if hasattr(self, "updates"):
-            self.updates.closed = True
         if self.runner.running:
             self.badge.configure(text="APAGANDO…", bg="#d68910")
             self.root.update_idletasks()
             if not self.runner.stop():
                 self._closing = False
-                if hasattr(self, "updates"):
-                    self.updates.closed = False
                 messagebox.showerror("Farol Panel", "No pude detener el proceso del bot. La ventana seguirá abierta para intentarlo otra vez.")
                 self.render()
                 return
@@ -651,7 +914,5 @@ class App:
         try:
             self.root.mainloop()
         finally:
-            # Covers destroy(), a closed main loop and exceptions that bypass
-            # WM_DELETE_WINDOW. Hard process termination is covered by the pipe.
             if self.runner.running and self.runner.stop():
                 self._announce_off()

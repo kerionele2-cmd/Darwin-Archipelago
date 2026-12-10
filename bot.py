@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import atexit
 import hashlib
 import json
 import logging
@@ -15,33 +14,6 @@ from pathlib import Path
 from typing import Any
 
 _BOOT_STARTED = time.perf_counter()
-
-# Legacy launchers can run this file directly instead of using the panel's
-# supervisor. Protect that process before importing any updatable bot modules;
-# managed workers already have a lease held by their supervisor. Register the
-# release first so later shutdown handlers still run while files are protected.
-if __name__ == "__main__" and not os.environ.get("DARWIN_MANAGED_INSTANCE_ID"):
-    from update_lock import InstallationLease
-
-    _direct_bot_lease = InstallationLease(Path(__file__).resolve().parent, "bot")
-    _direct_bot_lease.__enter__()
-    atexit.register(_direct_bot_lease.close)
-    # Recovery needs both installation leases, so a direct bot must leave it
-    # to the launcher rather than loading files left by an interrupted update.
-    try:
-        (Path(__file__).resolve().parent / ".updates" / "journal.json").lstat()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        raise RuntimeError(
-            "No se pudo comprobar una actualización pendiente. "
-            "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
-        ) from None
-    else:
-        raise RuntimeError(
-            "Hay una actualización interrumpida. "
-            "Abre INICIAR.bat para recuperar la instalación antes de encender Farol."
-        )
 
 import discord
 from discord import app_commands
@@ -63,7 +35,6 @@ from ingest import (
     resolve_local_import,
     safe_yaml_filename,
 )
-from status_panel import HEARTBEAT_SECONDS, StatusPanel, foreign_instance_alive, is_status_embed, online_embed
 from storage import DuplicateInput, SessionStore, StateError
 from runtime_common import builtin_game_index, missing_archipelago_runtime_files
 from readiness import analyze_inputs, apworld_label
@@ -3676,121 +3647,71 @@ async def ensure_lobby_panel():
     state_path.write_text(json.dumps({"message_id":msg.id}),encoding="utf-8")
 
 
-status_panel=StatusPanel(token=config.discord_token,channel_id=config.lobby_channel_id,state_path=config.data_dir/"status_panel.json",operator=config.operator_name,
-                         instance_id=os.getenv("DARWIN_MANAGED_INSTANCE_ID") or None)
-_status_conflict=False
-
-
 async def _status_channel() -> discord.TextChannel | None:
-    if not config.lobby_channel_id: return None
-    channel=bot.get_channel(config.lobby_channel_id)
+    if not config.lobby_channel_id:
+        return None
+    channel = bot.get_channel(config.lobby_channel_id)
     if channel is None:
-        try: channel=await bot.fetch_channel(config.lobby_channel_id)
-        except discord.HTTPException: return None
-    return channel if isinstance(channel,discord.TextChannel) else None
-
-
-async def _find_status_message(channel: discord.TextChannel) -> discord.Message | None:
-    """Reutiliza el panel de estado: primero por el id guardado y, si este PC no lo conoce (otro amigo
-    encendiendo el bot), buscándolo entre los últimos mensajes del canal."""
-    mid=status_panel.load_message_id()
-    if mid:
-        try: return await channel.fetch_message(mid)
-        except discord.NotFound: pass
-    async for msg in channel.history(limit=50):
-        if bot.user and msg.author.id==bot.user.id and msg.embeds and is_status_embed(msg.embeds[0].footer.text):
-            return msg
-    return None
-
-
-async def claim_status_panel() -> bool:
-    """Marca el bot como encendido. Devuelve False si OTRA copia ya está viva (no hay que arrancar)."""
-    global _status_conflict
-    channel=await _status_channel()
-    if channel is None:
-        log.info("Sin canal de lobby (ARCHIPELAGO_LOBBY_CHANNEL_ID): panel de estado y protección de doble instancia desactivados.")
-        return True
-    try:
-        msg=await _find_status_message(channel)
-        if msg is not None and not os.getenv("DARWIN_FORCE_START"):
-            emb=msg.embeds[0] if msg.embeds else None
-            last=(msg.edited_at or msg.created_at).timestamp()
-            if foreign_instance_alive(emb.title if emb else None,emb.footer.text if emb else None,last,time.time(),status_panel.instance_id):
-                _status_conflict=True
-                log.error("Ya hay otra copia de Farol encendida (última señal hace %ss). No se inicia esta.",int(time.time()-last))
-                return False
-        embed=discord.Embed.from_dict(online_embed(status_panel.operator,status_panel.instance_id,time.time()))
-        if msg is None: msg=await channel.send(embed=embed)
-        else: await msg.edit(embed=embed)
-        status_panel.save_message_id(msg.id)
-        status_panel.arm()
-    except discord.HTTPException:
-        log.exception("No pude preparar el panel de estado (¿faltan permisos de ver historial/enviar/editar mensajes en el canal del lobby?)")
-    return True
+        try:
+            channel = await bot.fetch_channel(config.lobby_channel_id)
+        except discord.HTTPException:
+            return None
+    return channel if isinstance(channel, discord.TextChannel) else None
 
 
 async def stop_watcher():
-    """Farol Panel pide apagar creando data/stop.request: el bot se cierra con calma (y avisa 'apagado')."""
-    flag=config.data_dir/"stop.request"
+    """Farol Panel pide apagar creando data/stop.request: el bot se cierra con calma."""
+    flag = config.data_dir / "stop.request"
     while True:
         await asyncio.sleep(2)
         try:
             if flag.exists():
                 flag.unlink(missing_ok=True)
                 log.info("Apagado solicitado desde Farol Panel.")
-                await bot.close();return
-        except OSError:pass
-
-
-async def status_heartbeat():
-    while True:
-        await asyncio.sleep(HEARTBEAT_SECONDS)
-        try:
-            channel=await _status_channel()
-            if channel is None or not status_panel.message_id: continue
-            embed=discord.Embed.from_dict(online_embed(status_panel.operator,status_panel.instance_id,time.time()))
-            try:
-                await channel.get_partial_message(status_panel.message_id).edit(embed=embed)
-            except discord.NotFound:
-                msg=await channel.send(embed=embed); status_panel.save_message_id(msg.id)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.warning("No pude actualizar el panel de estado", exc_info=True)
+                await bot.close()
+                return
+        except OSError:
+            pass
 
 
 async def remove_lobby_panel():
     """Borra el panel viejo "Crear Archipelago" del lobby (solo mensajes del propio bot)."""
-    channel=await _status_channel()
-    if channel is None:return
-    state_path=config.data_dir/"lobby_panel.json";ids=set()
-    try:ids.add(int(json.loads(state_path.read_text(encoding="utf-8")).get("message_id")))
-    except Exception:pass
+    channel = await _status_channel()
+    if channel is None:
+        return
+    state_path = config.data_dir / "lobby_panel.json"
+    ids = set()
+    try:
+        ids.add(int(json.loads(state_path.read_text(encoding="utf-8")).get("message_id")))
+    except Exception:
+        pass
     try:
         async for m in channel.history(limit=50):
-            if bot.user and m.author.id==bot.user.id and m.embeds and (m.embeds[0].title or "").startswith("🎲 Crear una partida"):ids.add(m.id)
-    except discord.HTTPException:log.warning("No pude revisar el historial del lobby para quitar el panel viejo.")
+            if bot.user and m.author.id == bot.user.id and m.embeds and (m.embeds[0].title or "").startswith("🎲 Crear una partida"):
+                ids.add(m.id)
+    except discord.HTTPException:
+        log.warning("No pude revisar el historial del lobby para quitar el panel viejo.")
     for mid in ids:
-        try:await channel.get_partial_message(mid).delete()
-        except discord.HTTPException:pass
-    try:state_path.unlink(missing_ok=True)
-    except OSError:pass
+        try:
+            await channel.get_partial_message(mid).delete()
+        except discord.HTTPException:
+            pass
+    try:
+        state_path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 @bot.event
 async def on_ready():
     global _ready_once
-    log.info("Logged in as %s (%s)",bot.user,bot.user.id if bot.user else "?")
+    log.info("Logged in as %s (%s)", bot.user, bot.user.id if bot.user else "?")
     if not _ready_once:
-        _ready_once=True
-        if not await claim_status_panel():
-            await bot.close(); return
-        log.info("Farol listo (panel de estado %s). Arranque: %.1f s.",
-                 "activo" if status_panel.armed else "desactivado", time.perf_counter() - _BOOT_STARTED)
+        _ready_once = True
+        log.info("Farol listo (modo local). Arranque: %.1f s.", time.perf_counter() - _BOOT_STARTED)
         asyncio.create_task(session_maintenance(), name="session-maintenance")
         asyncio.create_task(panel_action_watcher(), name="panel-actions")
         asyncio.create_task(ensure_lobby_panel() if config.lobby_create_panel else remove_lobby_panel())
-        asyncio.create_task(status_heartbeat())
 
 
 async def sync_registered_commands(guild: discord.Object | None) -> None:
@@ -3805,8 +3726,6 @@ async def sync_registered_commands(guild: discord.Object | None) -> None:
                 'guild_id': guild.id if guild else None, 'fingerprint': fingerprint}
     path = config.data_dir / 'discord_commands.json'
     now = time.time()
-    # Translated payloads are dynamic. The current bot has no translator;
-    # retain Discord's full sync behavior if one is configured in the future.
     cacheable = bot.application_id is not None and bot.tree.translator is None
     if cacheable:
         try:
@@ -3818,7 +3737,7 @@ async def sync_registered_commands(guild: discord.Object | None) -> None:
                         log.info("Comandos de Discord ya registrados (%s); se reutiliza el registro guardado.", len(commands))
                         return
         except (OSError, ValueError, TypeError, UnicodeError):
-            pass  # missing/stale/corrupt cache always performs a real sync
+            pass
     started = time.perf_counter()
     synced = await bot.tree.sync(guild=guild)
     log.info("Synced %s commands to %s in %.2f s.", len(synced),
@@ -3852,28 +3771,23 @@ async def setup_hook():
     bot.add_view(SessionView())
     bot.add_view(CreateArchipelagoView())
     if config.test_guild_id:
-        guild=discord.Object(id=config.test_guild_id)
+        guild = discord.Object(id=config.test_guild_id)
         bot.tree.copy_global_to(guild=guild)
     else:
-        guild=None
+        guild = None
     await sync_registered_commands(guild)
 
 
 bot.setup_hook = setup_hook
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     missing_runtime = missing_archipelago_runtime_files(config.archipelago_dir)
     if missing_runtime:
         shown = "\n".join(f"- {rel}" for rel in missing_runtime[:12])
         raise SystemExit(
             "La copia de Archipelago 0.6.8 está incompleta y Farol no va a intentar generar con ella.\n"
             + shown
-            + "\nVuelve a extraer el REMAKE completo y ejecuta setup.bat."
+            + "\nAbre Farol de nuevo para descargar Archipelago automáticamente."
         )
-    bot.run(config.discord_token,log_handler=None)
-    if _status_conflict:
-        print("\n" + "=" * 60 + "\n  FAROL YA ESTÁ ENCENDIDO EN OTRO PC (o se apagó hace <3 min).\n"
-              "  Cierra la otra copia y espera unos segundos, o espera 3 minutos si se cayó.\n"
-              "  Si estás seguro de que no hay otra, arranca con la variable DARWIN_FORCE_START=1.\n" + "=" * 60)
-        raise SystemExit(3)
+    bot.run(config.discord_token, log_handler=None)

@@ -10,9 +10,9 @@ from pathlib import Path
 from dotenv.main import DotEnv
 from windows_host import HOST_FILENAME, desktop_python, host_environment
 
-CONFLICT_EXIT_CODE = 3  # bot.py sale con 3 si otra copia ya está encendida
+CONFLICT_EXIT_CODE = 3
 READY_MARKER = "Farol listo"
-STOP_FILE_NAME = "stop.request"  # la app lo crea; bot.py lo detecta y se apaga con calma
+STOP_FILE_NAME = "stop.request"
 MAX_QUEUED_LINES = 3000
 MAX_CONSOLE_LINE_CHARS = 4096
 
@@ -25,13 +25,15 @@ def read_env(path: Path) -> dict[str, str]:
     """Read .env with the same parser/interpolation precedence as bot.py."""
     if os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in {"1", "true", "t", "yes", "y"}:
         return {}
+    if not path.is_file():
+        return {}
     return {key: value for key, value in DotEnv(
         dotenv_path=path, override=False, encoding="utf-8",
     ).dict().items() if value is not None}
 
 
 def runtime_environment(project_dir: Path) -> dict[str, str]:
-    """Existing process variables win, as with load_dotenv(override=False)."""
+    """Load local environment, decrypting the Windows-protected token and locking the 3 IDs."""
     from config import (
         LOCKED_ADMIN_USER_ID,
         LOCKED_GUILD_ID,
@@ -63,7 +65,7 @@ class BotRunner:
         self.environment = runtime_environment(self.project_dir)
         self.data_dir = self._explicit_data_dir or resolve_data_dir(self.project_dir, self.environment)
         self.proc: subprocess.Popen | None = None
-        self.state = "off"  # off | starting | on | stopping
+        self.state = "off"
         self.exit_code: int | None = None
         self._lines: queue.Queue[str] = queue.Queue(maxsize=MAX_QUEUED_LINES)
         self._lines_lock = threading.Lock()
@@ -74,22 +76,25 @@ class BotRunner:
 
     # --- rutas ---
     def python_path(self) -> Path:
-        return desktop_python(self.project_dir, 'bot') or self._plain_python_path()
+        return desktop_python(self.project_dir, "bot") or self._plain_python_path()
 
     def _plain_python_path(self) -> Path:
         sub = Path("Scripts") / "python.exe" if os.name == "nt" else Path("bin") / "python"
         return self.project_dir / ".venv" / sub
 
     def check_ready(self) -> None:
+        from config import TOKEN_CACHE_FILENAME
         if not self.python_path().exists():
-            raise RunnerError("No existe .venv. Ejecuta setup.bat primero.")
-        if not (self.project_dir / ".env").exists():
-            raise RunnerError("No existe .env. Copia .env.example a .env y configura DISCORD_TOKEN.")
+            raise RunnerError("No existe .venv. Ejecuta Farol de nuevo para preparar el entorno.")
+        has_token_cache = (self.project_dir / TOKEN_CACHE_FILENAME).is_file()
+        has_env = (self.project_dir / ".env").is_file()
+        if not has_token_cache and not has_env:
+            raise RunnerError("Falta configurar el token de Discord. Pulsa «Configuración» para guardarlo.")
         if not (self.project_dir / "bot.py").exists():
             raise RunnerError("No encuentro bot.py en esta carpeta.")
-        for helper in ("bot_supervisor.py", "process_lifetime.py", "update_lock.py"):
+        for helper in ("bot_supervisor.py", "process_lifetime.py"):
             if not (self.project_dir / helper).is_file():
-                raise RunnerError(f"Falta {helper}. Reemplaza todos los archivos incluidos en la actualización.")
+                raise RunnerError(f"Falta {helper} en la carpeta de Farol.")
 
     # --- ciclo de vida ---
     def start(self) -> None:
@@ -98,7 +103,7 @@ class BotRunner:
         self.check_ready()
         self.environment = runtime_environment(self.project_dir)
         self.data_dir = self._explicit_data_dir or resolve_data_dir(self.project_dir, self.environment)
-        self.stop_file.unlink(missing_ok=True)  # una petición vieja no debe apagar la copia nueva
+        self.stop_file.unlink(missing_ok=True)
         self.instance_id = os.urandom(4).hex()
         env = dict(self.environment, DATA_DIR=str(self.data_dir),
                    PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
@@ -107,18 +112,15 @@ class BotRunner:
         native = Path(command[0]).name == HOST_FILENAME
         if native:
             env = host_environment(env)
-        if os.name == 'nt':
-            self._queue_line(f'Proceso del bot en Windows: {Path(command[0]).name}')
+        if os.name == "nt":
+            self._queue_line(f"Proceso del bot en Windows: {Path(command[0]).name}")
         kwargs: dict = {}
         if os.name == "nt":
-            # Sin ventana de consola, pero con grupo propio para poder mandarle Ctrl+Break (apagado limpio).
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         options = dict(
             cwd=str(self.project_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            # Only this panel owns the write end. Terminating it closes the
-            # pipe and makes the supervisor stop its exact bot process tree.
             stdin=subprocess.PIPE,
             env=env,
             text=True,
@@ -131,11 +133,10 @@ class BotRunner:
         except OSError:
             if not native:
                 raise
-            # Keep Farol usable if Windows blocks a locally prepared host.
             command = [str(self._plain_python_path()), *command[1:]]
-            options['env'] = dict(env, DARWIN_PLAIN_HOST='1')
+            options["env"] = dict(env, DARWIN_PLAIN_HOST="1")
             self.proc = subprocess.Popen(command, **options)
-            self._queue_line(f'Windows no pudo abrir {HOST_FILENAME}; se usa el intérprete habitual. El proceso aparecerá como Python.')
+            self._queue_line(f"Windows no pudo abrir {HOST_FILENAME}; se usa el intérprete habitual. El proceso aparecerá como Python.")
         self.exit_code = None
         self.state = "starting"
         self._ready_seen.clear()
@@ -146,8 +147,6 @@ class BotRunner:
         previous = ""
         try:
             while True:
-                # readline(size) also bounds a community world's output when it
-                # writes an exceptionally long line without a newline.
                 line = proc.stdout.readline(MAX_CONSOLE_LINE_CHARS)
                 if not line:
                     break
@@ -166,7 +165,6 @@ class BotRunner:
             self._lines.put_nowait(line)
 
     def tick(self) -> list[str]:
-        """Llamar a menudo desde la interfaz: devuelve líneas nuevas y actualiza el estado."""
         lines: list[str] = []
         with self._lines_lock:
             if self._dropped_lines:
@@ -204,7 +202,6 @@ class BotRunner:
             return self._stop(grace_seconds)
 
     def _stop(self, grace_seconds: float) -> bool:
-        """Pide al bot que se apague solo (así cierra bien y avisa "apagado"); si no responde, lo mata."""
         proc = self.proc
         if proc is None or proc.poll() is not None:
             if proc is not None:
@@ -241,7 +238,6 @@ class BotRunner:
 
     @staticmethod
     def _kill_tree(proc: subprocess.Popen) -> None:
-        """Mata el bot Y sus procesos hijos (la generación corre en un subproceso aparte)."""
         if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
